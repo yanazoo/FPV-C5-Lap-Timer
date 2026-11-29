@@ -11,6 +11,8 @@
 #include "nvs_store.h"
 #include "ws_handler.h"
 #include "sys_diag.h"
+#include "wifi_mgr.h"
+#include <WiFi.h>
 
 race::Core raceCore;
 
@@ -427,6 +429,20 @@ void sendC5Status() {
     if (t == t && t > -40 && t < 150) d["cpuTemp"] = (int)lroundf(t);
     JsonArray rate = d["rate"].to<JsonArray>();
     for (int i = 0; i < 8; i++) rate.add(c.rate[i]);
+    // The timer's WiFi for the header: the router's signal in client mode,
+    // the devices on the access point in host mode.
+    {
+        NetStatus ns = netStatus();
+        JsonObject w = d["wifi"].to<JsonObject>();
+        if (ns.connected) {
+            w["rssi"] = ns.rssi;
+            w["ssid"] = staSsid;
+            w["ch"]   = WiFi.channel();
+        } else if (ns.ap) {
+            w["ap"] = true;
+            w["n"]  = WiFi.softAPgetStationNum();
+        }
+    }
     JsonObject el = d["elrs"].to<JsonObject>();
     el["enabled"]   = elrsCfg.enabled;
     el["connected"] = e.connected;

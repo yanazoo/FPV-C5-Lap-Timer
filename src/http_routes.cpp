@@ -316,9 +316,9 @@ const char* netFromJson(JsonVariantConst d) {
     for (int i = 0; i < STA_NETS; i++) any = any || nets[i].ssid.length();
     if (mode == NET_STA && (autoSel ? !any : !nets[sel].ssid.length())) return "client SSID 1..32";
     int fbSec = d["fallbackSec"] | (int)netFallbackSec;
-    if (!netFallbackValid(fbSec)) return "fallbackSec 15/30/60";
+    if (!netFallbackValid(fbSec)) return "fallbackSec 15/30/60/180/300/600";
     int rhSec = d["raceHoldSec"] | (int)netRaceHoldSec;
-    if (!netRaceHoldValid(rhSec)) return "raceHoldSec 0/15/30/60/180/300";
+    if (!netRaceHoldValid(rhSec)) return "raceHoldSec 0/15/30/60/180/300/600";
     // Client mode address: DHCP, or fixed (address, mask, gateway; DNS
     // defaults to the gateway).
     StaIpConfig ipc = staIp;
@@ -339,7 +339,7 @@ const char* netFromJson(JsonVariantConst d) {
     staSel = (uint8_t)sel;
     staAuto = autoSel ? 1 : 0;
     apChannel = (uint8_t)apCh;
-    saveNet(mode, apS, apP, (uint8_t)fbSec, (uint16_t)rhSec);
+    saveNet(mode, apS, apP, (uint16_t)fbSec, (uint16_t)rhSec);
     staIp = ipc;
     saveStaIp();
     return nullptr;

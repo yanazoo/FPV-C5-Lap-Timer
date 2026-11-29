@@ -154,7 +154,7 @@ extern StaNet       staNets[STA_NETS];
 extern uint8_t      staSel;
 extern uint8_t      staAuto;
 extern uint8_t      apChannel;          // host mode: WiFi channel (AP_CHANNEL_MIN..MAX)
-extern uint8_t      netFallbackSec;     // client mode: seconds without a link before the AP starts (15/30/60)
+extern uint16_t     netFallbackSec;     // client mode: seconds without a link before the AP starts (15 s .. 10 min)
 extern uint16_t     netRaceHoldSec;     // client mode, link lost during a race: seconds before the AP starts (0: never)
 
 extern race::Core   raceCore;
