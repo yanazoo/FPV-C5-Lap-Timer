@@ -119,6 +119,14 @@ ws_lock = threading.Lock()
 ws_role = {}        # wfile -> {"since": s, "admin": bool}
 sessions = {}       # token -> last seen (s)
 SESSION_GRACE = 60.0   # "holdSec" in CONN
+# The timer's WiFi in the 1 Hz status: MOCK_WIFI=host shows the access point;
+# otherwise a client-mode signal wandering from strong to weak.
+def mock_wifi(n):
+    if os.environ.get("MOCK_WIFI") == "host":
+        return {"ap": True, "n": 3}
+    return {"rssi": -50 - (n // 10) % 30, "ssid": "home-wifi", "ch": 6}
+
+
 CONN = {"adminMax": 2, "viewHost": 3, "viewClient": 6, "holdSec": 60}
 CONN_LIMITS = {"adminLimit": 4, "viewHostLimit": 8, "viewClientLimit": 8, "hostTotal": 9}
 
@@ -1094,7 +1102,7 @@ if __name__ == "__main__":
                 auto_assign()
                 r = state["race"]
                 act = sum(1 for a in state["active"] if a >= 0)
-                broadcast({"type": "c5", "cpuTemp": 47 + (n // 10) % 3, "online": True, "scanning": True, "state": "SCAN", "fw": "1.0", "gain": 30,
+                broadcast({"type": "c5", "cpuTemp": 47 + (n // 10) % 3, "wifi": mock_wifi(n), "online": True, "scanning": True, "state": "SCAN", "fw": "1.0", "gain": 30,
                            "records": n * 100 * act, "gaps": 0, "bad": 0,
                            "rate": [1000 if a >= 0 else 0 for a in state["active"]], "elrs": {"enabled": state["elrs"]["enabled"], "connected": state["elrs"]["enabled"], "peer": "UART",
                            "watch": link_watch(), "linkAge": 0 if any(l.get("reporting") is not None for l in RADIOS.values()) else -1},

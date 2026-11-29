@@ -361,6 +361,15 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .c5-badge{font-size:11px;font-family:monospace;padding:2px 7px;border-radius:10px;border:1px solid var(--bd);white-space:nowrap}
 .c5-badge{color:var(--muted);display:inline-flex;gap:8px;align-items:center}
 .cpu-temp{font-size:11px;font-family:monospace;color:var(--muted);white-space:nowrap}
+/* The timer's WiFi: client mode, the router's signal (4 bars and dBm);
+   host mode, the devices on its access point. */
+.wifi-rssi{display:inline-flex;align-items:flex-end;gap:4px;font-size:11px;font-family:monospace;color:var(--muted);white-space:nowrap}
+.wifi-rssi:empty{display:none}
+.wifi-bars{display:inline-flex;align-items:flex-end;gap:1px;height:11px}
+.wifi-bars i{display:block;width:3px;background:var(--bd);border-radius:1px}
+.wifi-bars i:nth-child(1){height:3px}.wifi-bars i:nth-child(2){height:5px}.wifi-bars i:nth-child(3){height:8px}.wifi-bars i:nth-child(4){height:11px}
+.wifi-bars i.on{background:currentColor}
+.wifi-rssi.good{color:var(--ok)}.wifi-rssi.weak{color:var(--warn);font-weight:bold}.wifi-rssi.bad{color:var(--err);font-weight:bold}
 .cpu-temp.warm{color:var(--warn);font-weight:bold}.cpu-temp.hot{color:#fff;background:var(--err);font-weight:bold;padding:0 4px;border-radius:4px}
 .c5-badge.ok{border-color:var(--ok)}.c5-badge.ng{border-color:var(--err)}
 /* Each link has its own lamp: green = connected, red = not connected. */
@@ -428,6 +437,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <span id="viewBadge" title="ログインしていない端末は、計測時間・ラップ・順位だけを表示します">👥 観戦</span>
       <span id="c5Badge" class="c5-badge ng" title="C5 受信機 / ELRS netpack"><span class="st ng">C5<i>●</i></span></span>
       <span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span>
+      <span id="wifiRssi" class="wifi-rssi"></span>
     </div>
     <span id="statusMsg"></span>
     <nav class="tab-bar">
@@ -764,7 +774,10 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
         <select id="netFallback" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
           <option value="15">15 秒接続できなければ</option>
           <option value="30">30 秒接続できなければ</option>
-          <option value="60">60 秒接続できなければ</option>
+          <option value="60">1 分接続できなければ</option>
+          <option value="180">3 分接続できなければ</option>
+          <option value="300">5 分接続できなければ</option>
+          <option value="600">10 分接続できなければ</option>
         </select></div>
       <div class="config-row" style="gap:8px"><label style="width:110px">レース中に切れたら</label>
         <select id="netRaceHold" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
@@ -773,6 +786,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
           <option value="60">1 分待ってホストに切替</option>
           <option value="180">3 分待ってホストに切替</option>
           <option value="300">5 分待ってホストに切替</option>
+          <option value="600">10 分待ってホストに切替</option>
           <option value="0">ルーターが戻るまで待ち続ける</option>
         </select></div>
       <p class="section-desc" style="margin:-2px 0 8px;font-size:11px">レース中（クリアまで）にルーターが切れたときの待ち時間です。待つ間も計測は続き、戻れば全員の画面がつながり直します。ホストに切り替えたら、クリアするまでルーターに戻りません。</p>

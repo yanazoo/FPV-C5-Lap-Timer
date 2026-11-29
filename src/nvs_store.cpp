@@ -29,7 +29,7 @@ StaNet       staNets[STA_NETS];
 uint8_t      staSel = 0;
 uint8_t      staAuto = 0;
 uint8_t      apChannel = AP_CHANNEL;
-uint8_t      netFallbackSec = NET_FALLBACK_DEFAULT_S;
+uint16_t     netFallbackSec = NET_FALLBACK_DEFAULT_S;
 uint16_t     netRaceHoldSec = NET_RACE_HOLD_DEFAULT_S;
 
 static Preferences prefs;
@@ -159,7 +159,7 @@ void saveStaIp() {
 // network older firmware stored.
 static String staKey(const char* base, int i) { return i ? String(base) + i : String(base); }
 
-void saveNet(uint8_t mode, const String& apS, const String& apP, uint8_t fallbackSec, uint16_t raceHoldSec) {
+void saveNet(uint8_t mode, const String& apS, const String& apP, uint16_t fallbackSec, uint16_t raceHoldSec) {
     netMode = mode;
     netFallbackSec = fallbackSec;
     netRaceHoldSec = raceHoldSec;
@@ -175,7 +175,10 @@ void saveNet(uint8_t mode, const String& apS, const String& apP, uint8_t fallbac
     prefs.putUChar("stasel", staSel);
     prefs.putUChar("staauto", staAuto);
     prefs.putUChar("apch", apChannel);
-    prefs.putUChar("fbsec", fallbackSec);
+    // "fbwait" (2 bytes, up to 10 min); "fbsec" (1 byte) is what older
+    // firmware stored, kept for going back to it (60 s at most there).
+    prefs.putUShort("fbwait", fallbackSec);
+    prefs.putUChar("fbsec", fallbackSec > 60 ? 60 : fallbackSec);
     prefs.putUShort("rhold", raceHoldSec);
     prefs.end();
 }
@@ -327,7 +330,8 @@ void loadAll() {
     if (apChannel < AP_CHANNEL_MIN || apChannel > AP_CHANNEL_MAX) apChannel = AP_CHANNEL;
     staSsid = staNets[staSel].ssid;   // netBegin picks again in automatic mode
     staPass = staNets[staSel].pass;
-    netFallbackSec = prefs.getUChar("fbsec", NET_FALLBACK_DEFAULT_S);
+    netFallbackSec = prefs.isKey("fbwait") ? prefs.getUShort("fbwait", NET_FALLBACK_DEFAULT_S)
+                                           : prefs.getUChar("fbsec", NET_FALLBACK_DEFAULT_S);
     netRaceHoldSec = prefs.getUShort("rhold", NET_RACE_HOLD_DEFAULT_S);
     StaIpConfig ipc;
     if (prefs.getBytes("ipcfg", &ipc, sizeof ipc) == sizeof ipc) staIp = ipc;

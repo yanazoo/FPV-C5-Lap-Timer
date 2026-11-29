@@ -385,8 +385,16 @@ function renderC5Status(){
   h+='</div>';
   var e=c.elrs||{};
   h+='<div class="kv" style="margin-top:6px"><span>ELRS netpack</span><b style="color:'+(!e.enabled?'var(--muted)':(e.connected?'var(--ok)':'var(--err)'))+'">'
-    +(!e.enabled?'無効':(e.connected?'接続中 '+esc(e.peer)+(e.version?' (v'+esc(e.version)+')':''):'未接続'))+'</b></div>';
+    +(!e.enabled?'無効':(e.connected?'接続中 '+netpackLink(e.peer)+(e.version?' (v'+esc(e.version)+')':''):'未接続'))+'</b></div>';
   el.innerHTML=h;
+}
+
+// The netpack's address ("192.168.4.2:5761") as a link to its web page
+// (port 80, a new tab).
+function netpackLink(peer){
+  var ip=String(peer||'').split(':')[0];
+  if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip))return esc(peer||'');
+  return '<a href="http://'+ip+'/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline" title="netpack の設定画面を開きます">'+esc(peer)+' ↗</a>';
 }
 
 // ── Global settings ───────────────────────────────────────────────────────
@@ -610,7 +618,7 @@ async function saveNetSettings(){
   if(d.nets.some(n=>n.pass&&n.pass.length<8)){toast('⚠️ 接続先パスワードは8文字以上');return;}
   var target=d.staAuto?'登録した接続先のうち電波が一番強いもの（'+named.map(n=>'「'+n.ssid+'」').join('')+'）':'「'+d.nets[d.staSel].ssid+'」';
   var msg=d.mode===1
-    ?'クライアントとして'+target+'に接続します。再起動後は '+(d.ipFixed?'http://'+d.ip+'/':'http://fpv-c5-lt.local（またはルーターが割り当てた IP）')+' で開いてください。'+d.fallbackSec+'秒接続できない場合は「'+d.apSsid+'」のアクセスポイントで起動します。よろしいですか？'
+    ?'クライアントとして'+target+'に接続します。再起動後は '+(d.ipFixed?'http://'+d.ip+'/':'http://fpv-c5-lt.local（またはルーターが割り当てた IP）')+' で開いてください。'+(d.fallbackSec>=60?(d.fallbackSec/60)+' 分':d.fallbackSec+' 秒')+'接続できない場合は「'+d.apSsid+'」のアクセスポイントで起動します。よろしいですか？'
     :'ホスト（アクセスポイント「'+d.apSsid+'」）で再起動します。よろしいですか？';
   if(!confirm(msg))return;
   try{

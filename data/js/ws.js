@@ -256,6 +256,25 @@ function updateHeaderStatus(){
     t.classList.toggle('hot',ct!==undefined&&ct>=85);
     t.title='タイマー（ESP32-S3）のチップの温度'+(ct>=85?'：高温です。早めに冷やしてください':ct>=70?'：高めです。置き場所・通気を見直してください':'');
   }
+  renderWifiRssi(c.wifi);
+}
+// The timer's WiFi in the header. Client mode: the router's signal as 4
+// bars and dBm (-55 and up 4 bars, -65 3, -75 2 green / yellow, below
+// that 1 red). Host mode: the devices on the timer's access point.
+function renderWifiRssi(w){
+  var el=document.getElementById('wifiRssi');if(!el)return;
+  if(!w){el.innerHTML='';el.className='wifi-rssi';el.title='';return;}
+  if(w.rssi!==undefined){
+    var r=w.rssi,n=r>=-55?4:r>=-65?3:r>=-75?2:1;
+    el.className='wifi-rssi '+(n>=3?'good':n===2?'weak':'bad');
+    el.innerHTML='<span class="wifi-bars">'+[1,2,3,4].map(k=>'<i'+(k<=n?' class="on"':'')+'></i>').join('')+'</span>'+r+'dBm';
+    el.title='タイマーの WiFi：'+(w.ssid?'「'+w.ssid+'」':'ルーター')+(w.ch?' ch'+w.ch:'')+' の電波 '+r+' dBm'
+      +(n===1?'（弱い：タイマーかルーターの置き場所を見直してください）':n===2?'（やや弱い）':'');
+  }else if(w.ap){
+    el.className='wifi-rssi';
+    el.textContent='ホスト '+(w.n||0)+'台';
+    el.title='タイマーの WiFi：ホストモード（タイマーのアクセスポイントに '+(w.n||0)+' 台がつながっています）';
+  }else{el.className='wifi-rssi bad';el.textContent='WiFi 未接続';el.title='タイマーの WiFi：ルーターにつながっていません';}
 }
 
 // tries: a request lost on the way (a busy WiFi) is asked for again; a page
