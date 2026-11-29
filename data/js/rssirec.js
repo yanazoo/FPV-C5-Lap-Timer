@@ -98,8 +98,9 @@ function rrFmt(ms){
 function rrSize(){
   var cv=document.getElementById('rrCanvas');
   cv.width=cv.offsetWidth||window.innerWidth-32;
-  cv.height=Math.max(180,Math.min(340,Math.round(window.innerHeight*0.30)));
+  cv.height=Math.max(180,Math.min(340,Math.round(window.innerHeight*0.30)))+RR_BAND;   // the trace keeps its height under the lap strip
 }
+var RR_BAND=26;   // the lap strip's height, px
 function rrVal(t){var i=Math.floor(t/rr.recMs);return rr.data&&i>=0&&i<rr.data.length?rr.data[i]:0;}
 
 function rrDraw(){
@@ -118,13 +119,15 @@ function rrDraw(){
     [rr.en,rr.ex].forEach(v=>{if(v<lo)lo=v;if(v>hi)hi=v;});
     lo=Math.max(0,lo-30);hi=Math.min(RSSI_MAX,hi+30);if(hi-lo<120){var m=(hi+lo)/2;lo=m-60;hi=m+60;}
   }
-  var toY=v=>h-(Math.max(lo,Math.min(hi,v))-lo)/(hi-lo)*h;
-  rr.map={toX:toX,toY:toY,lo:lo,hi:hi};
+  // A strip at the top for the laps (RR_BAND); the trace is drawn below it.
+  var band=RR_BAND,gh=h-band;
+  var toY=v=>h-(Math.max(lo,Math.min(hi,v))-lo)/(hi-lo)*gh;
+  rr.map={toX:toX,toY:toY,lo:lo,hi:hi,band:band};
   // Time grid.
   var step=rr.span<=15000?1000:rr.span<=60000?5000:rr.span<=300000?30000:60000;
   ctx.strokeStyle='#1e2530';ctx.lineWidth=1;ctx.fillStyle='#666';ctx.font='12px monospace';
   for(var g=Math.ceil(t0/step)*step;g<=t1;g+=step){
-    var gx=toX(g);ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,h);ctx.stroke();
+    var gx=toX(g);ctx.beginPath();ctx.moveTo(gx,band);ctx.lineTo(gx,h);ctx.stroke();
     ctx.fillText(rrFmt(g).replace(/\.\d+$/,''),gx+2,h-4);
   }
   // The trace: the highest value per screen pixel.
@@ -143,27 +146,48 @@ function rrDraw(){
   ctx.setLineDash([]);
   ctx.fillStyle='#3fb950';ctx.fillText('入 '+rr.en,w-78,toY(rr.en)-5);
   ctx.fillStyle='#f85149';ctx.fillText('出 '+rr.ex,w-78,toY(rr.ex)+15);
-  // The passes counted now (lines) and those the values tried would give:
-  // ▼ yellow = a pass that would be added, ✕ red = one that would go.
+  // The laps, in the strip at the top: one block per lap with its time
+  // (white edges: the passes counted now). The values tried: a yellow edge
+  // and ▼ under the strip = a pass that would be added, a red edge and ✕ =
+  // one that would go. Nothing is drawn over the trace.
   var now=rrPasses(),pre=rrPreview(),near=(t,list)=>list.some(x=>Math.abs(x-t)<=400);
+  ctx.fillStyle='#161b22';ctx.fillRect(0,0,w,band);
+  ctx.strokeStyle='#30363d';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,band-0.5);ctx.lineTo(w,band-0.5);ctx.stroke();
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  // Immediate mode: the first lap runs from the start; holeshot mode: the
+  // first block is the holeshot.
+  var edges=[0].concat(now);
+  for(var j=1;j<edges.length;j++){
+    var a0=edges[j-1],a1=edges[j];
+    if(a1<t0||a0>t1)continue;
+    var xa=Math.max(0,toX(a0)),xb=Math.min(w,toX(a1)),bw=xb-xa;
+    ctx.fillStyle=j%2?'#1f2a37':'#263445';ctx.fillRect(xa,3,bw,band-7);
+    var ms=a1-a0,i=j-1,lab=rrLabel(i);
+    var tm=ms>=60000?rrFmt(ms):(ms/1000).toFixed(bw>=64?2:1);
+    var full=lab+' '+tm,txt=null;
+    ctx.font='bold 11px monospace';
+    if(ctx.measureText(full).width+6<=bw)txt=full;
+    else if(ctx.measureText(tm).width+4<=bw)txt=tm;
+    if(txt){ctx.fillStyle='#e6edf3';ctx.fillText(txt,(xa+xb)/2,band/2);}
+  }
   ctx.font='bold 12px sans-serif';
-  now.forEach(function(t,i){
+  now.forEach(function(t){
     if(t<t0||t>t1)return;var x=toX(t),gone=!near(t,pre);
-    // White: the pilot's colour is the trace's, and the lines got lost in it.
-    ctx.strokeStyle=gone?'#f85149':'#ffffff';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x,16);ctx.lineTo(x,h);ctx.stroke();
-    ctx.fillStyle=gone?'#f85149':'#ffffff';ctx.fillText(gone?'✕':(rr.span<=120000?rrLabel(i):''),x+3,13);
+    ctx.fillStyle=gone?'#f85149':'#ffffff';ctx.fillRect(x-1,1,2,band-3);
+    if(gone)ctx.fillText('✕',x,band+9);
   });
   pre.forEach(function(t){
     if(t<t0||t>t1||near(t,now))return;var x=toX(t);
-    ctx.strokeStyle='#e3b341';ctx.lineWidth=2;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(x,16);ctx.lineTo(x,h);ctx.stroke();ctx.setLineDash([]);
-    ctx.fillStyle='#e3b341';ctx.beginPath();ctx.moveTo(x-6,2);ctx.lineTo(x+6,2);ctx.lineTo(x,13);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#e3b341';ctx.fillRect(x-1,1,2,band-3);
+    ctx.beginPath();ctx.moveTo(x-6,band);ctx.lineTo(x+6,band);ctx.lineTo(x,band+9);ctx.closePath();ctx.fill();
   });
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
   // The end of the race.
-  if(rr.raceMs>=t0&&rr.raceMs<=t1){var ex=toX(rr.raceMs);ctx.strokeStyle='#888';ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(ex,0);ctx.lineTo(ex,h);ctx.stroke();ctx.setLineDash([]);}
+  if(rr.raceMs>=t0&&rr.raceMs<=t1){var ex=toX(rr.raceMs);ctx.strokeStyle='#888';ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(ex,band);ctx.lineTo(ex,h);ctx.stroke();ctx.setLineDash([]);}
   // The time picked.
   if(rr.cur>=0&&rr.cur>=t0&&rr.cur<=t1){
     var cx=toX(rr.cur);ctx.strokeStyle='#ff9f43';ctx.lineWidth=1.5;ctx.setLineDash([4,3]);
-    ctx.beginPath();ctx.moveTo(cx,0);ctx.lineTo(cx,h);ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();ctx.moveTo(cx,band);ctx.lineTo(cx,h);ctx.stroke();ctx.setLineDash([]);
   }
 }
 
@@ -281,7 +305,7 @@ function rrBind(){
   });
   cv.addEventListener('pointermove',function(e){
     if(rr.lineDrag){
-      var m=rr.map,v=m.lo+(cv.height-yOf(e))/cv.height*(m.hi-m.lo);
+      var m=rr.map,v=m.lo+(cv.height-yOf(e))/(cv.height-(m.band||0))*(m.hi-m.lo);
       rr[rr.lineDrag]=Math.max(0,Math.min(RSSI_MAX,Math.round(v)));rrShowValues();rrDraw();rrInfo();e.preventDefault();return;
     }
     if(!rr.drag)return;var dx=e.clientX-rr.drag.x;
