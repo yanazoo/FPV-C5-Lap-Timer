@@ -14,7 +14,8 @@ constexpr int LED_PIN    = 1;   // D0: notification LED
 constexpr int VBAT_PIN   = 3;   // D2: battery through a divider (ADC1)
 
 // Events, one bit each in the buzzer and LED masks.
-enum : uint8_t { EV_START = 1, EV_WIFI = 2, EV_C5 = 4, EV_NETPACK = 8, EV_BATTERY = 16, EV_GATE = 32 };
+enum : uint8_t { EV_WIFI = 2,   // bit 1 was "started" (dropped)
+                  EV_C5 = 4, EV_NETPACK = 8, EV_BATTERY = 16, EV_GATE = 32 };
 constexpr uint8_t EV_ALL  = 63;
 constexpr uint8_t EV_TEST = 0xFF;   // the test button: the parts that are on, whatever the events
 
@@ -124,7 +125,6 @@ bool     wifiAlarmed = false;
 uint32_t alarmUntil = 0;
 bool     c5Was = false, c5Ever = false, c5Lost = false;
 bool     npWas = false, npLost = false;
-bool     started = false;
 uint32_t watchAt = 0, gateAt = 0;
 NetStatus net{};   // the last look at the WiFi (watch(), 10 times a second)
 volatile bool testAsked = false;   // from the web server's task, played in loop()
@@ -273,7 +273,6 @@ void notifyBegin() {
 }
 
 void notifyLoop(uint32_t now) {
-    if (!started) { started = true; beepShort(EV_START); }   // the timer is up
     if (testAsked) { testAsked = false; beep(EV_TEST, 2, 80, 120); }
     if (now - gateAt >= 10) { gateAt = now; watchGate(); }
     if (now - watchAt >= 100) { watchAt = now; watch(now); }

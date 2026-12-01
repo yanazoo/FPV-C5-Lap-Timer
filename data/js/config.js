@@ -392,7 +392,6 @@ function renderC5Status(){
 // ── Buzzer, notification LED and battery ────────────────────────────────
 // Each event: its bit in evBuz / evLed (the firmware's), and what it does.
 var NOTIFY_EVENTS=[
-  [1,'起動','ピッ'],
   [2,'WiFi','接続 ピッピッ／切断 ピー・速い点滅／ホストに切替 ゆっくり点滅'],
   [4,'受信機（C5）','接続 ピッ／切断 ピー×5・点滅'],
   [8,'netpack','接続 ピッ／切断 ピー×5・点滅'],
