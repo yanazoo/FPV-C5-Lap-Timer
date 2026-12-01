@@ -257,6 +257,7 @@ function updateHeaderStatus(){
     t.title='タイマー（ESP32-S3）のチップの温度'+(ct>=85?'：高温です。早めに冷やしてください':ct>=70?'：高めです。置き場所・通気を見直してください':'');
   }
   renderWifiRssi(c.wifi);
+  renderVbat(c.bat);
 }
 // The timer's WiFi in the header. Client mode: the router's signal as 4
 // bars and dBm (-55 and up 4 bars, -65 3, -75 2 green / yellow, below

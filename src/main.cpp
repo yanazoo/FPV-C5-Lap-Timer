@@ -16,6 +16,7 @@
 #include "elrs.h"
 #include "http_routes.h"
 #include "mic.h"
+#include "notify.h"
 #include "nvs_store.h"
 #include "race.h"
 #include "sd_store.h"
@@ -32,6 +33,7 @@ void setup() {
     gLock = xSemaphoreCreateRecursiveMutex();
 
     loadAll();
+    notifyBegin();   // buzzer and LED off until loop() runs
 
     netBegin();   // access point, or join a network (AP fallback after 15 / 30 / 60 s)
     // mDNS: http://fpv-c5-lt.local in client mode, and to find elrs-netpack.
@@ -63,5 +65,6 @@ void loop() {
     wsLoop(millis());
     sysLoop(millis());
     raceLoop();
+    notifyLoop(millis());
     delay(2);
 }

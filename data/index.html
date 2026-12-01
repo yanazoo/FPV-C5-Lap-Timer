@@ -262,6 +262,21 @@ footer{background:var(--sf);border-top:1px solid var(--bd);text-align:center;pad
 .res-seg button.on{background:var(--accent-d);color:#fff;border-color:var(--accent)}
 .res-table{width:100%;border-collapse:collapse;font-size:12px}
 .res-nowrap th,.res-nowrap td{white-space:nowrap}
+.notify-ev td{vertical-align:middle}.notify-ev td.l:last-child{font-size:11px;color:var(--muted);white-space:normal}
+.notify-ev input[type=checkbox]{width:20px;height:20px}
+.notify-ev th{white-space:nowrap}
+.vbat-only input[type=number]{background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px}
+.vbat-only input[type=number]:focus{outline:none;border-color:var(--accent)}
+/* CPU temperature over the WiFi signal; the battery on its own beside them. */
+.hdr-stack{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;line-height:1.15}
+.hdr-stack:empty{display:none}
+.hdr-stack .cpu-temp,.hdr-stack .wifi-rssi{font-size:9px}
+.hdr-stack .wifi-rssi{gap:3px}
+.hdr-stack .wifi-bars{height:8px}
+.hdr-stack .wifi-bars i{width:2px}
+.hdr-stack .wifi-bars i:nth-child(1){height:2px}.hdr-stack .wifi-bars i:nth-child(2){height:4px}.hdr-stack .wifi-bars i:nth-child(3){height:6px}.hdr-stack .wifi-bars i:nth-child(4){height:8px}
+.vbat{font-size:13px;font-weight:bold;font-family:monospace;color:var(--muted);white-space:nowrap}.vbat:empty{display:none}
+.vbat.low{color:#fff;background:var(--err);font-weight:bold;padding:0 4px;border-radius:4px}
 .res-table th{color:var(--muted);font-weight:600;padding:4px;border-bottom:1px solid var(--bd);font-size:11px}
 .res-table td{padding:5px 4px;text-align:center;border-bottom:1px solid var(--sf2)}.res-table .l{text-align:left}
 .res-table .best{color:var(--ok);font-weight:700}.res-table tr.r1 .pos{color:#ffd700}.res-table tr.r2 .pos{color:#c0c0c0}.res-table tr.r3 .pos{color:#cd7f32}
@@ -436,8 +451,8 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <span id="wsDot" class="ws-dot disconnected"></span>
       <span id="viewBadge" title="ログインしていない端末は、計測時間・ラップ・順位だけを表示します">👥 観戦</span>
       <span id="c5Badge" class="c5-badge ng" title="C5 受信機 / ELRS netpack"><span class="st ng">C5<i>●</i></span></span>
-      <span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span>
-      <span id="wifiRssi" class="wifi-rssi"></span>
+      <span class="hdr-stack"><span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span><span id="wifiRssi" class="wifi-rssi"></span></span>
+      <span id="vbatHdr" class="vbat"></span>
     </div>
     <span id="statusMsg"></span>
     <nav class="tab-bar">
@@ -762,6 +777,9 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
         <option value="0">ホスト（アクセスポイント）</option>
         <option value="1">クライアント（WiFi に接続）</option>
       </select></div>
+    <div class="config-row" style="gap:8px"><label style="width:110px">モード切替スイッチ</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="netModeSw" onchange="onNetModeSw()"><span class="toggle-track"></span><span id="netModeSwState">使わない</span></label></div>
+    <p id="netModeSwDesc" class="section-desc" style="margin:-2px 0 8px;font-size:11px">スイッチ ON でホスト、OFF でクライアントで起動します（起動時に読みます）。「動作モード」より優先し、OFF のときはホストに切り替わりません。</p>
     <div class="net-sta">
       <div class="config-row" style="gap:8px"><label style="width:110px">接続先の選び方</label>
         <select id="netStaAuto" onchange="onNetStaAuto()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
@@ -850,6 +868,34 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
         <option value="600">10 分</option><option value="1800">30 分</option>
       </select></div>
     <p class="section-desc" style="margin-top:4px">ログインの保持：接続が切れてからこの時間で管理者の枠が空きます（その間に戻ればログインのまま）。「ログアウト」ですぐ空きます。</p>
+  </div>
+
+  <!-- ── ブザー・LED・バッテリー ── -->
+  <div class="global-config-card">
+    <h3 class="global-title">🔔 ブザー・LED・バッテリー</h3>
+    <p class="section-desc">状態をブザーと LED で知らせます。お知らせごとに使うものを選べます。</p>
+    <div class="config-row"><label style="width:110px">ブザー</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyBuzzer" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyBuzzerState">ON</span></label></div>
+    <div class="config-row"><label style="width:110px">LED</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyLed" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyLedState">ON</span></label></div>
+    <div class="res-wrap"><table class="res-table notify-ev">
+      <tr><th class="l">お知らせ</th><th>ブザー</th><th>LED</th><th class="l">鳴り方・光り方</th></tr>
+      <tbody id="notifyEvents"></tbody></table></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button onclick="saveNotify({test:true})" class="btn-secondary">🔔 テスト（2 回鳴らす）</button></div>
+    <h4 style="margin:14px 0 6px;font-size:13px">🔋 バッテリー電圧</h4>
+    <div class="config-row"><label style="width:110px">電圧を測る</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="vbatOn" onchange="saveNotify()"><span class="toggle-track"></span><span id="vbatOnState">OFF</span></label></div>
+    <div class="vbat-only">
+      <div class="config-row"><label style="width:110px">今の電圧</label><b id="vbatNow" style="font-family:monospace">—</b></div>
+      <div class="config-row"><label style="width:110px">アラーム電圧</label>
+        <input type="number" id="vbatAlarm" min="0" max="30" step="0.1" style="width:90px" onchange="saveNotify()"><span class="unit" style="font-size:11px">V 未満で知らせる（0 で知らせない）</span></div>
+      <div class="config-row"><label style="width:110px">分圧比</label>
+        <input type="number" id="vbatRatio" min="1" max="10" step="0.001" style="width:90px" onchange="saveNotify()"></div>
+      <div class="config-row"><label style="width:110px">校正</label>
+        <input type="number" id="vbatCal" min="0.5" max="30" step="0.01" placeholder="テスターの値" style="width:110px"><span class="unit" style="font-size:11px">V</span>
+        <button onclick="calVbat()" class="btn-secondary" style="margin-left:auto">校正する</button></div>
+      <p class="section-desc" style="margin:2px 0 0;font-size:11px">テスターの値を入れて「校正する」で表示を合わせます。</p>
+    </div>
   </div>
 
   <!-- ── 再起動 ── -->

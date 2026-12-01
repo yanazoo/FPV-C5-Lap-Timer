@@ -18,6 +18,7 @@
 #include "ws_handler.h"
 #include "pilot_link.h"
 #include "fw_update.h"
+#include "notify.h"
 
 namespace {
 
@@ -284,6 +285,7 @@ void connFromJson(JsonVariantConst d) {
 // reboot). Returns why it was refused, or nullptr.
 const char* netFromJson(JsonVariantConst d) {
     uint8_t mode = (int)(d["mode"] | 0) == NET_STA ? NET_STA : NET_AP;
+    bool modeSw = d["modeSw"].isNull() ? netModeSw : (d["modeSw"] | false);   // applied below, when all is valid
     String apS = d["apSsid"] | "", apP = d["apPass"] | "";
     if (apS.length() < 1 || apS.length() > 31) return "AP SSID 1..31";
     if (apP.length() < 8 || apP.length() > 63) return "AP password 8..63";
@@ -339,6 +341,7 @@ const char* netFromJson(JsonVariantConst d) {
     staSel = (uint8_t)sel;
     staAuto = autoSel ? 1 : 0;
     apChannel = (uint8_t)apCh;
+    netModeSw = modeSw;
     saveNet(mode, apS, apP, (uint16_t)fbSec, (uint16_t)rhSec);
     staIp = ipc;
     saveStaIp();
@@ -375,6 +378,7 @@ String settingsBackupJson() {
     c["holdSec"]    = loginHoldSec;
     JsonObject n = doc["net"].to<JsonObject>();
     n["mode"]        = netMode;
+    n["modeSw"]      = netModeSw;
     n["apSsid"]      = apSsid;
     n["apPass"]      = apPass;
     n["apChannel"]   = apChannel;
@@ -1041,6 +1045,9 @@ void registerHttpRoutes() {
     server.on(AsyncURIMatcher::exact("/api/net"), HTTP_GET, [](AsyncWebServerRequest* req) {
         JsonDocument d;
         d["mode"]      = netMode;
+        d["modeSw"]    = netModeSw;
+        if (netSwClosed >= 0) d["swClosed"] = netSwClosed == 1;   // the switch at start-up
+        d["modeNow"]   = netModeNow;
         d["apSsid"]    = apSsid;
         d["apPass"]    = apPass;
         d["apChannel"] = apChannel;
@@ -1107,6 +1114,22 @@ void registerHttpRoutes() {
         micFromJson(d.as<JsonVariantConst>());
         ok(req);
         wsText(R"({"type":"config_changed","what":"mic"})");
+    });
+
+    // Buzzer, notification LED and battery voltage (optional parts): what
+    // each event uses, a test, the battery's divider and alarm, calibration.
+    server.on(AsyncURIMatcher::exact("/api/notify"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        JsonDocument d;
+        notifyToJson(d.to<JsonObject>());
+        sendJson(req, d);
+    });
+    onJson("/api/notify", [](AsyncWebServerRequest* req, JsonDocument& d) {
+        String err = notifyFromJson(d.as<JsonVariantConst>());
+        if (err.length()) { bad(req, err.c_str()); return; }
+        JsonDocument r;
+        r["ok"] = true;
+        notifyToJson(r.as<JsonObject>());
+        sendJson(req, r);
     });
 
     // Reload every open page (admins and viewers). Admin only (token).

@@ -12,6 +12,7 @@
 #include "ws_handler.h"
 #include "sys_diag.h"
 #include "wifi_mgr.h"
+#include "notify.h"
 #include <WiFi.h>
 
 race::Core raceCore;
@@ -443,6 +444,7 @@ void sendC5Status() {
             w["n"]  = WiFi.softAPgetStationNum();
         }
     }
+    notifyStatus(d["bat"].to<JsonObject>());   // the battery, when measured
     JsonObject el = d["elrs"].to<JsonObject>();
     el["enabled"]   = elrsCfg.enabled;
     el["connected"] = e.connected;

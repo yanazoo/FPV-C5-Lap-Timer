@@ -102,7 +102,7 @@ state = {
     },
     "net": {"mode": 0, "apSsid": "FPV-C5-LT", "apPass": "fpv-c5-lt", "apChannel": 6, "staSsid": "",
             "nets": [{"ssid": "", "passSet": False} for _ in range(5)], "staSel": 0, "staAuto": False,
-            "fallbackSec": 30, "raceHoldSec": 60,
+            "fallbackSec": 30, "raceHoldSec": 60, "modeSw": False,
             "ipFixed": False, "ip": "", "mask": "", "gw": "", "dns": "",
             "status": {"ap": True, "connected": False, "fallback": False, "ip": "20.0.0.1", "rssi": 0,
                        "reason": 0, "retrying": False}},
@@ -121,6 +121,10 @@ sessions = {}       # token -> last seen (s)
 SESSION_GRACE = 60.0   # "holdSec" in CONN
 # The timer's WiFi in the 1 Hz status: MOCK_WIFI=host shows the access point;
 # otherwise a client-mode signal wandering from strong to weak.
+def mock_vbat():   # a 2S-ish battery slowly running down, through the divider
+    return round((7.4 - (time.monotonic() - START) / 600) * NOTIFY["vbatRatio"] / 2.0, 2)
+
+
 def mock_wifi(n):
     if os.environ.get("MOCK_WIFI") == "host":
         return {"ap": True, "n": 3}
@@ -398,6 +402,7 @@ def apply_radio_vtx():
 OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps stay with it)
 
 
+NOTIFY = {"buzzer": True, "led": True, "evBuz": 63, "evLed": 63, "vbatOn": True, "vbatRatio": 2.0, "vbatAlarm": 3.5}
 SYS = {"crashes": 1}   # 0 after "clear" on the settings tab
 FW = {"state": "idle", "latest": "", "phase": 0, "pct": 0, "error": "", "uploads": []}
 
@@ -614,8 +619,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(state["settings"])
         if p == "/api/elrs":
             return self.reply(state["elrs"])
-        if p == "/api/net":
-            return self.reply(state["net"])
+        if p == "/api/net":   # MOCK_SW=on / off: the mode switch as read at start-up
+            sw = os.environ.get("MOCK_SW")
+            return self.reply({**state["net"], **({"swClosed": sw == "on"} if state["net"].get("modeSw") and sw else {})})
         if p == "/api/conn":
             with ws_lock:
                 admins = sum(1 for w, r in ws_role.items() if r.get("admin"))
@@ -625,6 +631,8 @@ class Handler(SimpleHTTPRequestHandler):
                                "viewers": viewers, "viewerLimit": CONN["viewHost"]})
         if p == "/api/update":
             return self.reply(fw_status())
+        if p == "/api/notify":
+            return self.reply({**NOTIFY, **({"vbat": mock_vbat()} if NOTIFY["vbatOn"] else {})})
         if p == "/api/sys":
             return self.reply({"uptime": int(time.monotonic()), "reason": "restart", "boots": 12,
                                **({"crashes": 1, "lastCrash": "panic", "lastCrashAgo": 3} if SYS["crashes"]
@@ -760,6 +768,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({"ok": False, "reason": "login"}, 403)
             SYS["crashes"] = 0
             return self.reply({"ok": True})
+        if p == "/api/notify":
+            if "cal" in d:
+                NOTIFY["vbatRatio"] = round(NOTIFY["vbatRatio"] * float(d["cal"]) / mock_vbat(), 3)
+            NOTIFY.update({k: d[k] for k in NOTIFY if k in d})
+            return self.reply({"ok": True, **NOTIFY, **({"vbat": mock_vbat()} if NOTIFY["vbatOn"] else {})})
         if p == "/api/mic":
             MIC.update({k: d[k] for k in MIC if k in d})
             broadcast({"type": "config_changed", "what": "mic"})
@@ -904,7 +917,7 @@ class Handler(SimpleHTTPRequestHandler):
             state["net"].update(mode=d.get("mode", 0), apSsid=d.get("apSsid"), apPass=d.get("apPass"),
                                 apChannel=d.get("apChannel", 6), staSel=d.get("staSel", 0),
                                 staAuto=bool(d.get("staAuto")), fallbackSec=d.get("fallbackSec", 30),
-                                raceHoldSec=d.get("raceHoldSec", 60))
+                                raceHoldSec=d.get("raceHoldSec", 60), modeSw=bool(d.get("modeSw")))
             for i, n in enumerate(d.get("nets", [])[:5]):
                 old = state["net"]["nets"][i]
                 old["passSet"] = bool(n.get("ssid")) and (bool(n.get("pass")) or old["passSet"])
@@ -1102,7 +1115,7 @@ if __name__ == "__main__":
                 auto_assign()
                 r = state["race"]
                 act = sum(1 for a in state["active"] if a >= 0)
-                broadcast({"type": "c5", "cpuTemp": 47 + (n // 10) % 3, "wifi": mock_wifi(n), "online": True, "scanning": True, "state": "SCAN", "fw": "1.0", "gain": 30,
+                broadcast({"type": "c5", "cpuTemp": 47 + (n // 10) % 3, "wifi": mock_wifi(n), "bat": ({"vbat": mock_vbat(), **({"low": True} if mock_vbat() < NOTIFY["vbatAlarm"] else {})} if NOTIFY["vbatOn"] else {}), "online": True, "scanning": True, "state": "SCAN", "fw": "1.0", "gain": 30,
                            "records": n * 100 * act, "gaps": 0, "bad": 0,
                            "rate": [1000 if a >= 0 else 0 for a in state["active"]], "elrs": {"enabled": state["elrs"]["enabled"], "connected": state["elrs"]["enabled"], "peer": "UART",
                            "watch": link_watch(), "linkAge": 0 if any(l.get("reporting") is not None for l in RADIOS.values()) else -1},
