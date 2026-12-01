@@ -584,6 +584,17 @@ function elrsAnnounce(){
 }
 
 // ── WiFi (host / client) ──────────────────────────────────────────────────
+// The mode switch: on, the switch (read at start-up) picks host / client
+// and the mode select is shown as what it picked.
+var netSw={on:false,closed:null};
+function onNetModeSw(){
+  var on=document.getElementById('netModeSw').checked;netSw.on=on;
+  var st=document.getElementById('netModeSwState');
+  st.textContent=!on?'使わない':netSw.closed===null?'使う（再起動後に読みます）':'使う：今 '+(netSw.closed?'ON → ホスト':'OFF → クライアント');
+  var m=document.getElementById('netMode');m.disabled=on&&netSw.closed!==null;
+  if(m.disabled)m.value=netSw.closed?'0':'1';
+  onNetMode();
+}
 function onNetMode(){
   var sta=document.getElementById('netMode').value==='1';
   document.querySelectorAll('.net-sta').forEach(e=>e.style.display=sta?'':'none');
@@ -627,6 +638,8 @@ async function loadNetSettings(){
     var r=await fetch('/api/net');if(!r.ok)return;
     var d=await r.json();
     document.getElementById('netMode').value=String(d.mode);
+    netSw={on:!!d.modeSw,closed:d.swClosed===undefined?null:!!d.swClosed};
+    document.getElementById('netModeSw').checked=netSw.on;
     document.getElementById('netSsid').value=d.apSsid;document.getElementById('netPass').value=d.apPass;
     netNets=d.nets||[{ssid:d.staSsid||'',passSet:!!d.staPassSet}];
     document.getElementById('netStaAuto').value=d.staAuto?'1':'0';
@@ -651,12 +664,12 @@ async function loadNetSettings(){
     }
     else txt='ホスト（アクセスポイント） '+esc(st.ip);
     document.getElementById('netStatus').innerHTML='<span>現在</span><b>'+txt+'</b>';
-    onNetMode();
+    onNetModeSw();
     renderConnQr(d);
   }catch(e){}
 }
 async function saveNetSettings(){
-  var d={mode:parseInt(document.getElementById('netMode').value)||0,
+  var d={mode:parseInt(document.getElementById('netMode').value)||0,modeSw:document.getElementById('netModeSw').checked,
     apSsid:document.getElementById('netSsid').value.trim(),apPass:document.getElementById('netPass').value,
     nets:[0,1,2,3,4].map(i=>({ssid:document.getElementById('netStaSsid'+i).value.trim(),pass:document.getElementById('netStaPass'+i).value})),
     staSel:netStaSel(),staAuto:document.getElementById('netStaAuto').value==='1',

@@ -102,7 +102,7 @@ state = {
     },
     "net": {"mode": 0, "apSsid": "FPV-C5-LT", "apPass": "fpv-c5-lt", "apChannel": 6, "staSsid": "",
             "nets": [{"ssid": "", "passSet": False} for _ in range(5)], "staSel": 0, "staAuto": False,
-            "fallbackSec": 30, "raceHoldSec": 60,
+            "fallbackSec": 30, "raceHoldSec": 60, "modeSw": False,
             "ipFixed": False, "ip": "", "mask": "", "gw": "", "dns": "",
             "status": {"ap": True, "connected": False, "fallback": False, "ip": "20.0.0.1", "rssi": 0,
                        "reason": 0, "retrying": False}},
@@ -619,8 +619,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(state["settings"])
         if p == "/api/elrs":
             return self.reply(state["elrs"])
-        if p == "/api/net":
-            return self.reply(state["net"])
+        if p == "/api/net":   # MOCK_SW=on / off: the mode switch as read at start-up
+            sw = os.environ.get("MOCK_SW")
+            return self.reply({**state["net"], **({"swClosed": sw == "on"} if state["net"].get("modeSw") and sw else {})})
         if p == "/api/conn":
             with ws_lock:
                 admins = sum(1 for w, r in ws_role.items() if r.get("admin"))
@@ -916,7 +917,7 @@ class Handler(SimpleHTTPRequestHandler):
             state["net"].update(mode=d.get("mode", 0), apSsid=d.get("apSsid"), apPass=d.get("apPass"),
                                 apChannel=d.get("apChannel", 6), staSel=d.get("staSel", 0),
                                 staAuto=bool(d.get("staAuto")), fallbackSec=d.get("fallbackSec", 30),
-                                raceHoldSec=d.get("raceHoldSec", 60))
+                                raceHoldSec=d.get("raceHoldSec", 60), modeSw=bool(d.get("modeSw")))
             for i, n in enumerate(d.get("nets", [])[:5]):
                 old = state["net"]["nets"][i]
                 old["passSet"] = bool(n.get("ssid")) and (bool(n.get("pass")) or old["passSet"])

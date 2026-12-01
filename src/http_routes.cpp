@@ -285,6 +285,7 @@ void connFromJson(JsonVariantConst d) {
 // reboot). Returns why it was refused, or nullptr.
 const char* netFromJson(JsonVariantConst d) {
     uint8_t mode = (int)(d["mode"] | 0) == NET_STA ? NET_STA : NET_AP;
+    if (!d["modeSw"].isNull()) netModeSw = d["modeSw"] | false;
     String apS = d["apSsid"] | "", apP = d["apPass"] | "";
     if (apS.length() < 1 || apS.length() > 31) return "AP SSID 1..31";
     if (apP.length() < 8 || apP.length() > 63) return "AP password 8..63";
@@ -376,6 +377,7 @@ String settingsBackupJson() {
     c["holdSec"]    = loginHoldSec;
     JsonObject n = doc["net"].to<JsonObject>();
     n["mode"]        = netMode;
+    n["modeSw"]      = netModeSw;
     n["apSsid"]      = apSsid;
     n["apPass"]      = apPass;
     n["apChannel"]   = apChannel;
@@ -1042,6 +1044,9 @@ void registerHttpRoutes() {
     server.on(AsyncURIMatcher::exact("/api/net"), HTTP_GET, [](AsyncWebServerRequest* req) {
         JsonDocument d;
         d["mode"]      = netMode;
+        d["modeSw"]    = netModeSw;
+        if (netSwClosed >= 0) d["swClosed"] = netSwClosed == 1;   // the switch at start-up
+        d["modeNow"]   = netModeNow;
         d["apSsid"]    = apSsid;
         d["apPass"]    = apPass;
         d["apChannel"] = apChannel;

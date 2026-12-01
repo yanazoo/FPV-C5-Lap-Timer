@@ -7,6 +7,8 @@
 // 921600 baud 8N1 (c5host::kBaud). Power the C5 from 5V, not the S3's 3V3.
 #define C5_TX_PIN        4
 #define C5_RX_PIN        5
+// Mode switch (optional): D1 / GPIO2 to GND (the netpack timer-wiring pin).
+#define NET_MODE_SW_PIN  2
 #define C5_RX_BUFFER  4096    // ~95 ms of data at 8 pilots
 #define C5_DEFAULT_GAIN 15
 

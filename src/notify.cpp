@@ -139,7 +139,7 @@ void watch(uint32_t now) {
         if (!cur.active) buzz(false);
     }
     if (hostUp && !wasAp) beepDouble(EV_WIFI);
-    if (!joined && wasJoined && netMode == NET_STA) { wifiLostAt = now | 1; wifiAlarmed = false; }
+    if (!joined && wasJoined && netModeNow == NET_STA) { wifiLostAt = now | 1; wifiAlarmed = false; }
     if (!joined && wifiLostAt && !wifiAlarmed && !hostUp && now - wifiLostAt >= WIFI_ALARM_MS) {
         wifiAlarmed = true;
         if (buzFor(EV_WIFI)) alarmUntil = (now + ALARM_BUZZ_MS) | 1;

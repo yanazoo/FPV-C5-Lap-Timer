@@ -145,7 +145,13 @@ inline bool recMinutesValid(int m) {
     return m == 5 || m == 10 || m == 30 || m == 60 || m == 120 || m == 180 || m == 240;
 }
 extern String       apSsid, apPass;     // host mode: our access point
-extern uint8_t      netMode;            // NetMode (wifi_mgr.h)
+extern uint8_t      netMode;            // NetMode (wifi_mgr.h), as saved
+// The mode switch (optional, as the netpack's): D1 / GPIO2 to GND, read at
+// start-up when netModeSw is on. Closed (ON) = host, open (OFF) = client.
+// netModeNow: the mode this start runs in (the switch's, or netMode).
+extern bool         netModeSw;
+extern int8_t       netSwClosed;        // the switch at start-up: 1 closed, 0 open, -1 not read
+extern uint8_t      netModeNow;
 extern String       staSsid, staPass;   // client mode: the network being joined (chosen at boot)
 // Client mode: up to STA_NETS networks. staAuto: join the strongest one in
 // range; else staNets[staSel].

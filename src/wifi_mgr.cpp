@@ -165,7 +165,7 @@ static void pickNetwork() {
 void netBegin() {
     // Settings live in our own NVS keys; don't let the WiFi driver write them too.
     WiFi.persistent(false);
-    if (netMode == NET_STA && anyNet()) {
+    if (netModeNow == NET_STA && anyNet()) {
         if (rtcProbe.magic != kProbeMagic) rtcProbe = {kProbeMagic, 0};   // power on
         if (crashedWhileTrying()) {
             Serial.println("[WiFi] client: crashed while joining last time, starting the access point");
@@ -220,7 +220,7 @@ static bool raceKeepsUs() {
 // Fallen back to the access point: look for the client network now and
 // then (see ProbeState), and restart into client mode once it is there.
 static void probeForNetwork(uint32_t now) {
-    if (!fellBack || netMode != NET_STA || !staSsid.length()) return;
+    if (!fellBack || netModeNow != NET_STA || !staSsid.length()) return;
     if (crashFallback || passwordRefused(fallbackReason) || rtcProbe.restarts >= kProbeRestarts) return;
     if (probing) {
         int16_t n = WiFi.scanComplete();
@@ -323,7 +323,7 @@ NetStatus netStatus() {
     s.ip = netIp();
     s.rssi = s.connected ? WiFi.RSSI() : 0;
     s.reason = s.connected ? 0 : (fellBack ? fallbackReason : lastReason);
-    s.retrying = fellBack && !crashFallback && netMode == NET_STA && staSsid.length() && !passwordRefused(fallbackReason) &&
+    s.retrying = fellBack && !crashFallback && netModeNow == NET_STA && staSsid.length() && !passwordRefused(fallbackReason) &&
                  rtcProbe.restarts < kProbeRestarts;
     return s;
 }

@@ -24,6 +24,9 @@ uint16_t     recMinutes = REC_MIN_DEFAULT;
 String       adminPassword = "admin";   // public default; changed from the Config tab
 String       apSsid = AP_DEFAULT_SSID, apPass = AP_DEFAULT_PASS;
 uint8_t      netMode = 0;   // NET_AP until configured
+bool         netModeSw = false;
+int8_t       netSwClosed = -1;
+uint8_t      netModeNow = 0;
 String       staSsid, staPass;
 StaNet       staNets[STA_NETS];
 uint8_t      staSel = 0;
@@ -166,6 +169,7 @@ void saveNet(uint8_t mode, const String& apS, const String& apP, uint16_t fallba
     apSsid = apS, apPass = apP;
     prefs.begin("net", false);
     prefs.putUChar("mode", mode);
+    prefs.putBool("modesw", netModeSw);
     prefs.putString("ssid", apS);
     prefs.putString("pass", apP);
     for (int i = 0; i < STA_NETS; i++) {
@@ -317,6 +321,17 @@ void loadAll() {
     apSsid = prefs.getString("ssid", AP_DEFAULT_SSID);
     apPass = prefs.getString("pass", AP_DEFAULT_PASS);
     netMode = prefs.getUChar("mode", 0);
+    netModeSw = prefs.getBool("modesw", false);
+    netModeNow = netMode;
+    if (netModeSw) {   // the mode switch decides (read once, at start-up)
+        pinMode(NET_MODE_SW_PIN, INPUT_PULLUP);
+        delay(2);
+        int low = 0;
+        for (int i = 0; i < 5; i++) { low += digitalRead(NET_MODE_SW_PIN) == LOW; delay(5); }
+        netSwClosed = low >= 3 ? 1 : 0;
+        netModeNow = netSwClosed ? 0 : 1;   // closed: host (NET_AP), open: client (NET_STA)
+        Serial.printf("[WiFi] mode switch %s: %s mode\n", netSwClosed ? "ON" : "OFF", netSwClosed ? "host" : "client");
+    }
     for (int i = 0; i < STA_NETS; i++) {
         // isKey first: reading a missing key logs an NVS error.
         String k = staKey("stassid", i), kp = staKey("stapass", i);
