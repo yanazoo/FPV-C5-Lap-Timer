@@ -779,7 +779,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       </select></div>
     <div class="config-row" style="gap:8px"><label style="width:110px">モード切替スイッチ</label>
       <label class="toggle-sw" style="flex:1"><input type="checkbox" id="netModeSw" onchange="onNetModeSw()"><span class="toggle-track"></span><span id="netModeSwState">使わない</span></label></div>
-    <p id="netModeSwDesc" class="section-desc" style="margin:-2px 0 8px;font-size:11px">D1（GPIO2）と GND の間につないだスイッチで、動作モードを決めます（netpack と同じピン）。ON（つながる）でホスト、OFF でクライアント。起動時に読みます（切り替えは再起動後）。使うときは上の「動作モード」より、スイッチが優先されます。</p>
+    <p id="netModeSwDesc" class="section-desc" style="margin:-2px 0 8px;font-size:11px">D1（GPIO2）と GND の間につないだスイッチで、動作モードを決めます（netpack と同じピン）。ON（つながる）でホスト、OFF でクライアント。起動時に読みます（切り替えは再起動後）。使うときは上の「動作モード」より、スイッチが優先されます。スイッチ OFF（クライアント）のときは、ルーターにつながるまで待ち続け、ホストには切り替わりません（下の「ホストに切替」「レース中に切れたら」は使いません）。</p>
     <div class="net-sta">
       <div class="config-row" style="gap:8px"><label style="width:110px">接続先の選び方</label>
         <select id="netStaAuto" onchange="onNetStaAuto()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">

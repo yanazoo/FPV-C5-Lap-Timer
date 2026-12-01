@@ -204,7 +204,10 @@ void netBegin() {
         staMode = true;
         staSinceMs = millis();
         rtcStaTrying = kStaTrying;
-        Serial.printf("[WiFi] client: joining \"%s\" (AP fallback after %us)\n", staSsid.c_str(), netFallbackSec);
+        if (netModeSw && netSwClosed == 0)
+            Serial.printf("[WiFi] client: joining \"%s\" (mode switch: no AP fallback)\n", staSsid.c_str());
+        else
+            Serial.printf("[WiFi] client: joining \"%s\" (AP fallback after %us)\n", staSsid.c_str(), netFallbackSec);
     } else {
         startAp();
     }
@@ -293,7 +296,10 @@ void netLoop() {
         staSinceMs = now;
     }
     uint32_t waitS = racing ? netRaceHoldSec : netFallbackSec;
-    if (racing && !waitS) {
+    // Client mode picked by the mode switch: wait for the router as long as
+    // it takes, never the access point (switch it on for host mode).
+    bool bySwitch = netModeSw && netSwClosed == 0;
+    if (bySwitch || (racing && !waitS)) {
         staSinceMs = now;
         return;
     }
