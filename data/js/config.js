@@ -389,24 +389,64 @@ function renderC5Status(){
   el.innerHTML=h;
 }
 
-// ── Buzzer and notification LED ─────────────────────────────────────────
+// ── Buzzer, notification LED and battery ────────────────────────────────
+// Each event: its bit in evBuz / evLed (the firmware's), and what it does.
+var NOTIFY_EVENTS=[
+  [1,'起動','ピッ'],
+  [2,'WiFi','接続・ホストモード開始 ピッピッ／5 秒切れたら ピー（5 秒）・速い点滅、戻ったら ピッピッ（ホストに切り替わったら ゆっくり点滅）'],
+  [4,'受信機（C5）','接続 ピッ／切断 ピー×5・中くらいの点滅'],
+  [8,'netpack','接続 ピッ／切断 ピー×5・中くらいの点滅'],
+  [16,'バッテリー低下','アラーム電圧未満で ピー×3（30 秒ごと）・点灯'],
+  [32,'ゲート通過（レース中）','入 ピッ／出 ピピッ・ゲートの中にいる間 点灯']];
+var notifyCfg={buzzer:true,led:true,evBuz:63,evLed:63,vbatOn:false,vbatRatio:2,vbatAlarm:3.5};
 function showNotify(d){
-  var b=document.getElementById('notifyBuzzer'),l=document.getElementById('notifyLed');if(!b||!l)return;
-  if(d){b.checked=!!d.buzzer;l.checked=!!d.led;}
-  document.getElementById('notifyBuzzerState').textContent=b.checked?'ON':'OFF';
-  document.getElementById('notifyLedState').textContent=l.checked?'ON':'OFF';
+  if(d)Object.assign(notifyCfg,d);
+  var c=notifyCfg,el=id=>document.getElementById(id);
+  if(!el('notifyBuzzer'))return;
+  el('notifyBuzzer').checked=!!c.buzzer;el('notifyLed').checked=!!c.led;el('vbatOn').checked=!!c.vbatOn;
+  el('notifyBuzzerState').textContent=c.buzzer?'ON':'OFF';el('notifyLedState').textContent=c.led?'ON':'OFF';
+  el('vbatOnState').textContent=c.vbatOn?'ON':'OFF';
+  el('notifyEvents').innerHTML=NOTIFY_EVENTS.map(e=>'<tr><td class="l">'+e[1]+'</td>'
+    +'<td><input type="checkbox" data-ev="'+e[0]+'" data-k="evBuz"'+(c.evBuz&e[0]?' checked':'')+(c.buzzer?'':' disabled')+' onchange="saveNotify()"></td>'
+    +'<td><input type="checkbox" data-ev="'+e[0]+'" data-k="evLed"'+(c.evLed&e[0]?' checked':'')+(c.led?'':' disabled')+' onchange="saveNotify()"></td>'
+    +'<td class="l">'+e[2]+'</td></tr>').join('');
+  document.querySelectorAll('.vbat-only').forEach(x=>x.style.display=c.vbatOn?'':'none');
+  if(document.activeElement!==el('vbatAlarm'))el('vbatAlarm').value=c.vbatAlarm;
+  if(document.activeElement!==el('vbatRatio'))el('vbatRatio').value=c.vbatRatio;
+  el('vbatNow').textContent=c.vbatOn&&c.vbat!==undefined?Number(c.vbat).toFixed(2)+' V':'—';
 }
 async function loadNotify(){
   try{var r=await fetch('/api/notify');if(r.ok)showNotify(await r.json());}catch(e){}
 }
-async function saveNotify(test){
-  showNotify();
-  var body={buzzer:document.getElementById('notifyBuzzer').checked,led:document.getElementById('notifyLed').checked};
-  if(test)body.test=true;
+async function postNotify(body,okMsg){
   try{
     var r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    toast(r.ok?(test?'🔔 ピッピッと鳴らしました':'✓ ブザー・LED の設定を保存しました'):'⚠️ 保存エラー');
+    var j={};try{j=await r.json();}catch(e){}
+    if(!r.ok){toast('⚠️ '+(j.error||'保存エラー'),5000);loadNotify();return;}
+    showNotify(j);toast(okMsg);
   }catch(e){toast('⚠️ 接続エラー');}
+}
+function saveNotify(extra){
+  var el=id=>document.getElementById(id),b={buzzer:el('notifyBuzzer').checked,led:el('notifyLed').checked,vbatOn:el('vbatOn').checked,evBuz:0,evLed:0};
+  document.querySelectorAll('#notifyEvents input[data-ev]').forEach(x=>{if(x.checked)b[x.dataset.k]|=+x.dataset.ev;});
+  var a=parseFloat(el('vbatAlarm').value),rt=parseFloat(el('vbatRatio').value);
+  if(!isNaN(a))b.vbatAlarm=a;if(!isNaN(rt))b.vbatRatio=rt;
+  if(extra)Object.assign(b,extra);
+  postNotify(b,extra&&extra.test?'🔔 ピッピッと鳴らしました':'✓ ブザー・LED・バッテリーの設定を保存しました');
+}
+function calVbat(){
+  var v=parseFloat(document.getElementById('vbatCal').value);
+  if(!(v>=0.5&&v<=30)){toast('⚠️ テスターで測った電圧を入れてください（0.5〜30 V）');return;}
+  postNotify({cal:v},'✓ 校正しました');
+}
+// The header's battery reading (1 Hz status).
+function renderVbat(b){
+  var el=document.getElementById('vbatHdr');if(!el)return;
+  if(!b||b.vbat===undefined){el.textContent='';el.className='vbat';return;}
+  el.textContent='🔋'+Number(b.vbat).toFixed(2)+'V';
+  el.className='vbat'+(b.low?' low':'');
+  el.title='バッテリー電圧'+(b.low?'：アラーム電圧を下回っています':'');
+  if(activeTab==='config'&&notifyCfg.vbatOn){notifyCfg.vbat=b.vbat;var n=document.getElementById('vbatNow');if(n)n.textContent=Number(b.vbat).toFixed(2)+' V';}
 }
 
 // The netpack's address ("192.168.4.2:5761") as a link to its web page

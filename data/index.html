@@ -262,6 +262,13 @@ footer{background:var(--sf);border-top:1px solid var(--bd);text-align:center;pad
 .res-seg button.on{background:var(--accent-d);color:#fff;border-color:var(--accent)}
 .res-table{width:100%;border-collapse:collapse;font-size:12px}
 .res-nowrap th,.res-nowrap td{white-space:nowrap}
+.notify-ev td{vertical-align:middle}.notify-ev td.l:last-child{font-size:11px;color:var(--muted);white-space:normal}
+.notify-ev input[type=checkbox]{width:20px;height:20px}
+.notify-ev th{white-space:nowrap}
+.vbat-only input[type=number]{background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px}
+.vbat-only input[type=number]:focus{outline:none;border-color:var(--accent)}
+.vbat{font-size:11px;font-family:monospace;color:var(--muted);white-space:nowrap}.vbat:empty{display:none}
+.vbat.low{color:#fff;background:var(--err);font-weight:bold;padding:0 4px;border-radius:4px}
 .res-table th{color:var(--muted);font-weight:600;padding:4px;border-bottom:1px solid var(--bd);font-size:11px}
 .res-table td{padding:5px 4px;text-align:center;border-bottom:1px solid var(--sf2)}.res-table .l{text-align:left}
 .res-table .best{color:var(--ok);font-weight:700}.res-table tr.r1 .pos{color:#ffd700}.res-table tr.r2 .pos{color:#c0c0c0}.res-table tr.r3 .pos{color:#cd7f32}
@@ -438,6 +445,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <span id="c5Badge" class="c5-badge ng" title="C5 受信機 / ELRS netpack"><span class="st ng">C5<i>●</i></span></span>
       <span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span>
       <span id="wifiRssi" class="wifi-rssi"></span>
+      <span id="vbatHdr" class="vbat"></span>
     </div>
     <span id="statusMsg"></span>
     <nav class="tab-bar">
@@ -852,18 +860,32 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <p class="section-desc" style="margin-top:4px">ログインの保持：接続が切れてからこの時間で管理者の枠が空きます（その間に戻ればログインのまま）。「ログアウト」ですぐ空きます。</p>
   </div>
 
-  <!-- ── ブザー・LED ── -->
+  <!-- ── ブザー・LED・バッテリー ── -->
   <div class="global-config-card">
-    <h3 class="global-title">🔔 ブザー・LED</h3>
-    <p class="section-desc">netpack と同じお知らせです（部品は任意）。ブザーの＋を D5（GPIO6）、−を GND に、LED を D0（GPIO1）につなぎます（netpack のタイマー流用版と同じピン）。</p>
+    <h3 class="global-title">🔔 ブザー・LED・バッテリー</h3>
+    <p class="section-desc">netpack と同じお知らせです（部品は任意）。ブザーの＋を D5（GPIO6）、−を GND に、LED を D0（GPIO1）に、バッテリーは分圧回路（例 100kΩ＋100kΩ）を通して D2（GPIO3）につなぎます（netpack のタイマー流用版と同じピン）。</p>
     <div class="config-row"><label style="width:110px">ブザー</label>
       <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyBuzzer" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyBuzzerState">ON</span></label></div>
     <div class="config-row"><label style="width:110px">LED</label>
       <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyLed" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyLedState">ON</span></label></div>
-    <div style="display:flex;justify-content:flex-end"><button onclick="saveNotify(true)" class="btn-secondary">🔔 テスト（2 回鳴らす）</button></div>
-    <p class="section-desc" style="margin:8px 0 0;font-size:11px">
-      鳴り方：起動 ピッ ／ WiFi 接続・ホストモード開始 ピッピッ ／ 受信機・netpack 接続 ピッ、切断 ピー×5 ／ クライアントモードで WiFi が 5 秒切れたら ピー（5 秒）、戻ったら ピッピッ。<br>
-      LED：ふだんは 2 秒ごとにうっすら 2 回光る ／ WiFi 切断 速い点滅 ／ 受信機・netpack 切断 中くらいの点滅 ／ ホストモードに切り替わった（クライアントでつながらなかった）ゆっくり点滅。鳴るときは一緒に光ります。</p>
+    <div class="res-wrap"><table class="res-table notify-ev">
+      <tr><th class="l">お知らせ</th><th>ブザー</th><th>LED</th><th class="l">鳴り方・光り方</th></tr>
+      <tbody id="notifyEvents"></tbody></table></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button onclick="saveNotify({test:true})" class="btn-secondary">🔔 テスト（2 回鳴らす）</button></div>
+    <h4 style="margin:14px 0 6px;font-size:13px">🔋 バッテリー電圧</h4>
+    <div class="config-row"><label style="width:110px">電圧を測る</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="vbatOn" onchange="saveNotify()"><span class="toggle-track"></span><span id="vbatOnState">OFF</span></label></div>
+    <div class="vbat-only">
+      <div class="config-row"><label style="width:110px">今の電圧</label><b id="vbatNow" style="font-family:monospace">—</b></div>
+      <div class="config-row"><label style="width:110px">アラーム電圧</label>
+        <input type="number" id="vbatAlarm" min="0" max="30" step="0.1" style="width:90px" onchange="saveNotify()"><span class="unit" style="font-size:11px">V 未満で知らせる（0 で知らせない）</span></div>
+      <div class="config-row"><label style="width:110px">分圧比</label>
+        <input type="number" id="vbatRatio" min="1" max="10" step="0.001" style="width:90px" onchange="saveNotify()"><span class="unit" style="font-size:11px">100kΩ＋100kΩ で 2.0</span></div>
+      <div class="config-row"><label style="width:110px">校正</label>
+        <input type="number" id="vbatCal" min="0.5" max="30" step="0.01" placeholder="テスターの値" style="width:110px"><span class="unit" style="font-size:11px">V</span>
+        <button onclick="calVbat()" class="btn-secondary" style="margin-left:auto">校正する</button></div>
+      <p class="section-desc" style="margin:2px 0 0;font-size:11px">テスターで測ったバッテリーの電圧を入れて「校正する」を押すと、表示が合うように分圧比を決めます。電圧はヘッダーにも出ます（アラーム電圧未満で赤）。モバイルバッテリーなど分圧回路をつながないときは OFF のままにします。</p>
+    </div>
   </div>
 
   <!-- ── 再起動 ── -->

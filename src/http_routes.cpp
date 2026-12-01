@@ -1110,16 +1110,20 @@ void registerHttpRoutes() {
         wsText(R"({"type":"config_changed","what":"mic"})");
     });
 
-    // Buzzer and notification LED (optional parts): on / off, and a test.
+    // Buzzer, notification LED and battery voltage (optional parts): what
+    // each event uses, a test, the battery's divider and alarm, calibration.
     server.on(AsyncURIMatcher::exact("/api/notify"), HTTP_GET, [](AsyncWebServerRequest* req) {
         JsonDocument d;
         notifyToJson(d.to<JsonObject>());
         sendJson(req, d);
     });
     onJson("/api/notify", [](AsyncWebServerRequest* req, JsonDocument& d) {
-        notifyFromJson(d.as<JsonVariantConst>());
-        if (d["test"] | false) notifyTest();
-        ok(req);
+        String err = notifyFromJson(d.as<JsonVariantConst>());
+        if (err.length()) { bad(req, err.c_str()); return; }
+        JsonDocument r;
+        r["ok"] = true;
+        notifyToJson(r.as<JsonObject>());
+        sendJson(req, r);
     });
 
     // Reload every open page (admins and viewers). Admin only (token).
