@@ -297,6 +297,7 @@ function resChartSvg(series,o){
   // grid lines fall on whole numbers.
   if(o.intAxis){lo=Math.max(0,sorted[0]-1);hi=sorted[sorted.length-1]+1;if((hi-lo)%2)hi++;}
   else{var pad_=(hi-lo)*0.08;lo-=pad_;hi+=pad_;}
+  if(lo<0){hi-=lo;lo=0;}   // laps and times are never below 0 (the axis would read e.g. "-0.5s")
   var xs=[];series.forEach(s=>s.pts.forEach(p=>xs.push(p[0])));
   var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs);if(x1===x0)x1=x0+1;
   var X=x=>L+(x-x0)/(x1-x0)*(W-L-R),Y=v=>T+(1-(Math.min(v,hi)-lo)/(hi-lo))*(H-T-B);
@@ -368,9 +369,9 @@ function resDay(s){
   var d=new Date(s.sortKey);
   return d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2);
 }
-var resPilotDay='';
+var resPilotDay='';   // '' every day, else one day (resDay); '?' races with no date
 var resTrend='best';   // the trend shown: 'best' lap, 'count' (laps) or 'total' (time)
-function resSetTrend(t){resTrend=t;renderPilots(resPilotSel);}   // '' every day, else one day (resDay); '?' races with no date
+function resSetTrend(t){resTrend=t;renderPilots(resPilotSel);}
 // Per pilot over the races read (one day, or all): races, wins, laps and
 // flying time in all, the average lap, and the best lap.
 function resPilotStats(day){
@@ -414,7 +415,7 @@ var RES_TRENDS={
   count:{title:'周回数',key:'count',axis:v=>String(Math.round(v)),minSpan:2,noClip:true,intAxis:true,
          diff:(a,b)=>b===a?' 同じ周回数です':' '+Math.abs(b-a)+' 周'+(b>a?'増えました':'減りました')},
   total:{title:'トータルタイム',key:'total',axis:v=>fmtDur(v).replace(' 秒','s'),minSpan:2000,noClip:true,
-         diff:(a,b)=>' '+fmtDur(Math.abs(b-a))+(b>=a?' 長くなりました':' 短くなりました')}
+         diff:(a,b)=>b===a?' 同じトータルタイムです':' '+fmtDur(Math.abs(b-a))+(b>a?' 長くなりました':' 短くなりました')}
 };
 function resPilotSetDay(d){resPilotDay=d;renderPilots(null);}
 function renderPilots(sel){   // sel: row index of the pilot whose trend is shown
