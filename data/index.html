@@ -267,7 +267,10 @@ footer{background:var(--sf);border-top:1px solid var(--bd);text-align:center;pad
 .notify-ev th{white-space:nowrap}
 .vbat-only input[type=number]{background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px}
 .vbat-only input[type=number]:focus{outline:none;border-color:var(--accent)}
-.vbat{font-size:11px;font-family:monospace;color:var(--muted);white-space:nowrap}.vbat:empty{display:none}
+/* CPU temperature over the WiFi signal; the battery on its own beside them. */
+.hdr-stack{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;line-height:1.15}
+.hdr-stack:empty{display:none}
+.vbat{font-size:13px;font-weight:bold;font-family:monospace;color:var(--muted);white-space:nowrap}.vbat:empty{display:none}
 .vbat.low{color:#fff;background:var(--err);font-weight:bold;padding:0 4px;border-radius:4px}
 .res-table th{color:var(--muted);font-weight:600;padding:4px;border-bottom:1px solid var(--bd);font-size:11px}
 .res-table td{padding:5px 4px;text-align:center;border-bottom:1px solid var(--sf2)}.res-table .l{text-align:left}
@@ -443,8 +446,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <span id="wsDot" class="ws-dot disconnected"></span>
       <span id="viewBadge" title="ログインしていない端末は、計測時間・ラップ・順位だけを表示します">👥 観戦</span>
       <span id="c5Badge" class="c5-badge ng" title="C5 受信機 / ELRS netpack"><span class="st ng">C5<i>●</i></span></span>
-      <span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span>
-      <span id="wifiRssi" class="wifi-rssi"></span>
+      <span class="hdr-stack"><span id="cpuTemp" class="cpu-temp" title="タイマー（ESP32-S3）のチップの温度"></span><span id="wifiRssi" class="wifi-rssi"></span></span>
       <span id="vbatHdr" class="vbat"></span>
     </div>
     <span id="statusMsg"></span>
