@@ -779,7 +779,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       </select></div>
     <div class="config-row" style="gap:8px"><label style="width:110px">モード切替スイッチ</label>
       <label class="toggle-sw" style="flex:1"><input type="checkbox" id="netModeSw" onchange="onNetModeSw()"><span class="toggle-track"></span><span id="netModeSwState">使わない</span></label></div>
-    <p id="netModeSwDesc" class="section-desc" style="margin:-2px 0 8px;font-size:11px">D1（GPIO2）と GND の間につないだスイッチで、動作モードを決めます（netpack と同じピン）。ON（つながる）でホスト、OFF でクライアント。起動時に読みます（切り替えは再起動後）。使うときは上の「動作モード」より、スイッチが優先されます。スイッチ OFF（クライアント）のときは、ルーターにつながるまで待ち続け、ホストには切り替わりません（下の「ホストに切替」「レース中に切れたら」は使いません）。</p>
+    <p id="netModeSwDesc" class="section-desc" style="margin:-2px 0 8px;font-size:11px">スイッチ ON でホスト、OFF でクライアントで起動します（起動時に読みます）。「動作モード」より優先し、OFF のときはホストに切り替わりません。</p>
     <div class="net-sta">
       <div class="config-row" style="gap:8px"><label style="width:110px">接続先の選び方</label>
         <select id="netStaAuto" onchange="onNetStaAuto()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
@@ -873,7 +873,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   <!-- ── ブザー・LED・バッテリー ── -->
   <div class="global-config-card">
     <h3 class="global-title">🔔 ブザー・LED・バッテリー</h3>
-    <p class="section-desc">netpack と同じお知らせです（部品は任意）。ブザーの＋を D5（GPIO6）、−を GND に、LED を D0（GPIO1）に、バッテリーは分圧回路（例 100kΩ＋100kΩ）を通して D2（GPIO3）につなぎます（netpack のタイマー流用版と同じピン）。</p>
+    <p class="section-desc">状態をブザーと LED で知らせます。お知らせごとに使うものを選べます。</p>
     <div class="config-row"><label style="width:110px">ブザー</label>
       <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyBuzzer" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyBuzzerState">ON</span></label></div>
     <div class="config-row"><label style="width:110px">LED</label>
@@ -890,11 +890,11 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <div class="config-row"><label style="width:110px">アラーム電圧</label>
         <input type="number" id="vbatAlarm" min="0" max="30" step="0.1" style="width:90px" onchange="saveNotify()"><span class="unit" style="font-size:11px">V 未満で知らせる（0 で知らせない）</span></div>
       <div class="config-row"><label style="width:110px">分圧比</label>
-        <input type="number" id="vbatRatio" min="1" max="10" step="0.001" style="width:90px" onchange="saveNotify()"><span class="unit" style="font-size:11px">100kΩ＋100kΩ で 2.0</span></div>
+        <input type="number" id="vbatRatio" min="1" max="10" step="0.001" style="width:90px" onchange="saveNotify()"></div>
       <div class="config-row"><label style="width:110px">校正</label>
         <input type="number" id="vbatCal" min="0.5" max="30" step="0.01" placeholder="テスターの値" style="width:110px"><span class="unit" style="font-size:11px">V</span>
         <button onclick="calVbat()" class="btn-secondary" style="margin-left:auto">校正する</button></div>
-      <p class="section-desc" style="margin:2px 0 0;font-size:11px">テスターで測ったバッテリーの電圧を入れて「校正する」を押すと、表示が合うように分圧比を決めます。電圧はヘッダーにも出ます（アラーム電圧未満で赤）。モバイルバッテリーなど分圧回路をつながないときは OFF のままにします。</p>
+      <p class="section-desc" style="margin:2px 0 0;font-size:11px">テスターの電圧を入れて「校正する」を押すと、表示が合うように分圧比を合わせます。分圧回路をつながないときは OFF にします。</p>
     </div>
   </div>
 

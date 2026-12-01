@@ -393,11 +393,11 @@ function renderC5Status(){
 // Each event: its bit in evBuz / evLed (the firmware's), and what it does.
 var NOTIFY_EVENTS=[
   [1,'起動','ピッ'],
-  [2,'WiFi','接続・ホストモード開始 ピッピッ／5 秒切れたら ピー（5 秒）・速い点滅、戻ったら ピッピッ（ホストに切り替わったら ゆっくり点滅）'],
-  [4,'受信機（C5）','接続 ピッ／切断 ピー×5・中くらいの点滅'],
-  [8,'netpack','接続 ピッ／切断 ピー×5・中くらいの点滅'],
-  [16,'バッテリー低下','アラーム電圧未満で ピー×3（30 秒ごと）・点灯'],
-  [32,'ゲート通過（レース中）','入 ピッ／出 ピピッ・ゲートの中にいる間 点灯']];
+  [2,'WiFi','接続 ピッピッ／切断 ピー・速い点滅／ホストに切替 ゆっくり点滅'],
+  [4,'受信機（C5）','接続 ピッ／切断 ピー×5・点滅'],
+  [8,'netpack','接続 ピッ／切断 ピー×5・点滅'],
+  [16,'バッテリー低下','ピー×3（30 秒ごと）・点灯'],
+  [32,'ゲート通過（レース中）','入 ピッ／出 ピピッ・通過中 点灯']];
 var notifyCfg={buzzer:true,led:true,evBuz:63,evLed:63,vbatOn:false,vbatRatio:2,vbatAlarm:3.5};
 function showNotify(d){
   if(d)Object.assign(notifyCfg,d);
