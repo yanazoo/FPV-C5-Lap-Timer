@@ -49,12 +49,14 @@ VTX 5.8 GHz ─▶ XIAO ESP32-C5 (C5MK) ─UART 921600─▶ XIAO ESP32-S3 (this
 The web UI in a phone or PC browser, shown here with sample pilots and laps.
 
 **Race (PC)**: from the top, the race clock with Start / Stop / Clear /
-voice test, the **ranking table**, and one card per assigned channel (8 per
-row on a PC, 4 on a phone in landscape, 2 in portrait). The ranking table
-lists every pilot's best lap, laps and total time, ordered by the ranking
-rule in Settings. Each card shows RSSI, best lap, lap times and totals. The
-header lamps show the C5 receiver and OSD links (green: connected, red: not
-connected).
+voice test, the **ranking table**, and one card per assigned channel (on a PC
+the cards share the full width, 4 per row on a phone in landscape, 2 in
+portrait). The ranking table lists every pilot's best lap, laps and total
+time, ordered by the ranking rule in Settings. Each card shows RSSI, best
+lap, lap times and totals. The header shows the C5 receiver and OSD lamps
+(green: connected, red: not connected), the CPU temperature with the
+timer's WiFi signal (host mode: the devices on it), and the battery voltage
+when measured.
 
 ![Race tab (PC)](docs/images/race-pc.png)
 
@@ -116,8 +118,10 @@ also open in Excel.
 | <img src="docs/images/sd-list.png" alt="Race list" width="260"> | <img src="docs/images/sd-race.png" alt="One race" width="260"> | <img src="docs/images/sd-graph.png" alt="Lap-time graph" width="260"> |
 
 - **👤 Per pilot** (パイロット別): totals over every saved race (races, wins,
-  personal best, and the best-lap trend). It reads every file, so it first
-  shows how many and **about how long that takes**.
+  laps, flying time, average lap, personal best), for every day or one day
+  ("期間"); tap a pilot for the trend of best lap, laps or total time
+  ("推移"). It reads every file, so it first shows how many and **about how
+  long that takes**.
 
 | Before reading | Per-pilot stats and trend |
 |---|---|
@@ -190,6 +194,36 @@ Boards other than the XIAO (v2.3.8):
   and the bridge "XIAO ESP32-C5（タイマー流用）" to the C5 (elrs-netpack's
   README, "An FPV C5 Lap Timer made into a netpack"). Back to a timer: the
   timer to the S3, the receiver to the C5.
+
+### Buzzer, notification LED, battery voltage and mode switch (optional)
+
+The same parts as elrs-netpack, on the same pins as its timer-wiring build,
+so one board works as a timer or as a netpack.
+
+| S3 | Connect |
+|---|---|
+| D5 / GPIO6 | buzzer + (− to GND) |
+| D0 / GPIO1 | notification LED (through a resistor to GND) |
+| D2 / GPIO3 | battery through a divider (battery + — R1 — D2 — 100 kΩ — GND) |
+| D1 / GPIO2 | mode switch (to GND, no resistor) |
+
+- Settings → "🔔 Buzzer / LED / battery": buzzer and LED each on or off, and
+  for each event which one it uses; a test button.
+
+  | Event | Beep / light |
+  |---|---|
+  | start | 1 short |
+  | WiFi | joined 2 short; lost 5 s (client mode) 5 s of buzzer, fast blink; fell back to host: slow blink |
+  | receiver (C5), netpack | connected 1 short; lost 5 long, blink |
+  | battery low | 3 long every 30 s, LED on |
+  | gate pass (racing) | enter 1 short, leave 2 quick; LED on while in the gate |
+
+- Battery: when measured, shown in the header (red below the alarm
+  voltage). For R1: 1S 68 kΩ, 2S 240 kΩ, 3S 430 kΩ, 4S 680 kΩ (with 100 kΩ
+  to GND and 0.1 µF from D2 to GND); calibrate with a meter's reading.
+- Mode switch (Settings → 📶 WiFi): read at start-up, closed = host, open =
+  client (over the mode setting). Client mode by the switch waits for the
+  router as long as it takes and never falls back to host mode.
 
 ## Build and flash
 
@@ -310,7 +344,7 @@ missed flips during the OSD and reacted only sometimes).
   lost to a count); Clear and start a new race. The **"RSSI" button** at the end of a race card's RSSI row (logged in) shows
   the pilot's RSSI over the whole race, full screen ("🔍 詳細" zooms to 20 s
   around the point tapped, "全体" goes back).
-  - White vertical lines are the passes counted now; green line Enter, red line Exit.
+  - A strip above the chart shows one block per lap with its time; the white edges are the passes counted now; green line Enter, red line Exit.
   - Move the Enter / Exit lines (numbers, ±1 / ±10 buttons, or drag them on
     the chart) until the missed peak counts. As you go, the passes those
     values would give show as **▼ yellow (added)** and **✕ red (gone)**, with
@@ -469,8 +503,8 @@ To cover lost packets:
 - **Client**: the timer joins an existing 2.4 GHz router and is reachable at
   `http://fpv-c5-lt.local` (it redirects to the IP address: Chrome's Local
   Network Access blocks a plain-http page on a .local name from loading its
-  scripts). If it cannot connect for the chosen time (15, 30
-  or 60 s, default 30 s; "ホストに切替" in the WiFi card), at boot or after
+  scripts). If it cannot connect for the chosen time (15 s,
+  30 s, 1, 3, 5 or 10 min, default 30 s; "ホストに切替" in the WiFi card), at boot or after
   losing the link, it falls back to host mode, and the WiFi card says why
   (not found, wrong password, security not supported...). While nobody is
   on its access point, it keeps looking for the router and restarts into
@@ -478,7 +512,7 @@ To cover lost packets:
   timer); not during a race or with laps not cleared, and not after a wrong
   password. Losing the link during a race (or with laps not cleared), it
   waits for the router for the time set in "レース中に切れたら" (15 s,
-  30 s, 1, 3 or 5 min, or as long as it takes; default 1 min) before it
+  30 s, 1, 3, 5 or 10 min, or as long as it takes; default 1 min) before it
   starts the access point; timing goes on meanwhile. The router password is stored on the device only and never
   sent back to the browser.
 
