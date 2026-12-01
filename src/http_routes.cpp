@@ -285,7 +285,7 @@ void connFromJson(JsonVariantConst d) {
 // reboot). Returns why it was refused, or nullptr.
 const char* netFromJson(JsonVariantConst d) {
     uint8_t mode = (int)(d["mode"] | 0) == NET_STA ? NET_STA : NET_AP;
-    if (!d["modeSw"].isNull()) netModeSw = d["modeSw"] | false;
+    bool modeSw = d["modeSw"].isNull() ? netModeSw : (d["modeSw"] | false);   // applied below, when all is valid
     String apS = d["apSsid"] | "", apP = d["apPass"] | "";
     if (apS.length() < 1 || apS.length() > 31) return "AP SSID 1..31";
     if (apP.length() < 8 || apP.length() > 63) return "AP password 8..63";
@@ -341,6 +341,7 @@ const char* netFromJson(JsonVariantConst d) {
     staSel = (uint8_t)sel;
     staAuto = autoSel ? 1 : 0;
     apChannel = (uint8_t)apCh;
+    netModeSw = modeSw;
     saveNet(mode, apS, apP, (uint16_t)fbSec, (uint16_t)rhSec);
     staIp = ipc;
     saveStaIp();

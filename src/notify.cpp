@@ -33,7 +33,12 @@ bool buzFor(uint8_t ev) { return buzzerOn && (ev == EV_TEST || (evBuz & ev)); }
 bool ledFor(uint8_t ev) { return ledOn && (ev == EV_TEST || (evLed & ev)); }
 
 void buzz(bool on) { digitalWrite(BUZZER_PIN, on ? HIGH : LOW); }
-void led(uint8_t duty) { analogWrite(LED_PIN, duty); }
+int  ledDuty = -1;   // the last duty written (the LED is updated every loop)
+void led(uint8_t duty) {
+    if (duty == ledDuty) return;
+    ledDuty = duty;
+    analogWrite(LED_PIN, duty);
+}
 
 // ── Beeps: never blocking; one asked for while another sounds waits ──────
 struct Beep { uint8_t pulses; uint16_t onMs, gapMs; bool buz, led, gate; };
@@ -124,7 +129,8 @@ uint32_t watchAt = 0, gateAt = 0;
 NetStatus net{};   // the last look at the WiFi (watch(), 10 times a second)
 volatile bool testAsked = false;   // from the web server's task, played in loop()
 uint16_t gateEn[MAX_ACTIVE], gateEx[MAX_ACTIVE];
-bool     gateSeen = false, inGate = false;
+bool     gateKnown[MAX_ACTIVE];   // the slot's counters were read last time (a new pilot: not a pass)
+bool     inGate = false;
 
 void watch(uint32_t now) {
     NetStatus ns = net = netStatus();
@@ -167,18 +173,18 @@ void watchGate() {
     bool racing = raceActive();
     bool any = false;
     for (int s = 0; s < MAX_ACTIVE; s++) {
-        if (!rosterValid(activePilots[s])) continue;
+        if (!rosterValid(activePilots[s])) { gateKnown[s] = false; continue; }
         C5SlotLive l = c5Live(s);
         if (l.signal && l.inside) any = true;
-        bool en = gateSeen && l.enters != gateEn[s];
-        bool ex = gateSeen && l.exits != gateEx[s];
+        bool en = gateKnown[s] && l.enters != gateEn[s];
+        bool ex = gateKnown[s] && l.exits != gateEx[s];
         gateEn[s] = l.enters;
         gateEx[s] = l.exits;
+        gateKnown[s] = true;
         if (!racing) continue;
         if (ex) beep(EV_GATE, 2, 35, 45);
         else if (en) beep(EV_GATE, 1, 60, 0);
     }
-    gateSeen = true;
     inGate = racing && any;
 }
 
@@ -250,7 +256,7 @@ float readPinV() {
 
 void notifyBegin() {
     Preferences p;
-    p.begin("notify", true);
+    p.begin("notify", false);   // read-write: a new timer has no namespace yet (read-only would log an error)
     buzzerOn = p.getBool("buzzer", true);
     ledOn = p.getBool("led", true);
     evBuz = p.getUChar("evBuz", EV_ALL) & EV_ALL;
