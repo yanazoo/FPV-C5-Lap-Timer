@@ -7,6 +7,7 @@
 // timer or as a netpack.
 //
 // Each event can sound the buzzer and / or light the LED (settings):
+//   start      1 short
 //   wifi       joined / host mode up 2 short; client mode, lost 5 s: the
 //              buzzer for 5 s and the LED blinking fast until back
 //   c5         the receiver connected 1 short, lost 5 long (LED medium blink)
