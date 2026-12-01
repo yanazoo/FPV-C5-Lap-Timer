@@ -596,7 +596,9 @@ function onNetModeSw(){
   onNetMode();
 }
 function onNetMode(){
-  var sta=document.getElementById('netMode').value==='1';
+  // With the mode switch, the client settings are always shown: the switch
+  // can pick client mode at the next start even when this one is host.
+  var sta=document.getElementById('netMode').value==='1'||netSw.on;
   document.querySelectorAll('.net-sta').forEach(e=>e.style.display=sta?'':'none');
   onNetIpMode();
 }
