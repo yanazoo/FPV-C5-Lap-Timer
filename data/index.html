@@ -852,6 +852,20 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <p class="section-desc" style="margin-top:4px">ログインの保持：接続が切れてからこの時間で管理者の枠が空きます（その間に戻ればログインのまま）。「ログアウト」ですぐ空きます。</p>
   </div>
 
+  <!-- ── ブザー・LED ── -->
+  <div class="global-config-card">
+    <h3 class="global-title">🔔 ブザー・LED</h3>
+    <p class="section-desc">netpack と同じお知らせです（部品は任意）。ブザーの＋を D5（GPIO6）、−を GND に、LED を D0（GPIO1）につなぎます（netpack のタイマー流用版と同じピン）。</p>
+    <div class="config-row"><label style="width:110px">ブザー</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyBuzzer" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyBuzzerState">ON</span></label></div>
+    <div class="config-row"><label style="width:110px">LED</label>
+      <label class="toggle-sw" style="flex:1"><input type="checkbox" id="notifyLed" onchange="saveNotify()"><span class="toggle-track"></span><span id="notifyLedState">ON</span></label></div>
+    <div style="display:flex;justify-content:flex-end"><button onclick="saveNotify(true)" class="btn-secondary">🔔 テスト（2 回鳴らす）</button></div>
+    <p class="section-desc" style="margin:8px 0 0;font-size:11px">
+      鳴り方：起動 ピッ ／ WiFi 接続・ホストモード開始 ピッピッ ／ 受信機・netpack 接続 ピッ、切断 ピー×5 ／ クライアントモードで WiFi が 5 秒切れたら ピー（5 秒）、戻ったら ピッピッ。<br>
+      LED：ふだんは 2 秒ごとにうっすら 2 回光る ／ WiFi 切断 速い点滅 ／ 受信機・netpack 切断 中くらいの点滅 ／ ホストモードに切り替わった（クライアントでつながらなかった）ゆっくり点滅。鳴るときは一緒に光ります。</p>
+  </div>
+
   <!-- ── 再起動 ── -->
   <div class="global-config-card">
     <h3 class="global-title">🔄 再起動</h3>

@@ -18,6 +18,7 @@
 #include "ws_handler.h"
 #include "pilot_link.h"
 #include "fw_update.h"
+#include "notify.h"
 
 namespace {
 
@@ -1107,6 +1108,18 @@ void registerHttpRoutes() {
         micFromJson(d.as<JsonVariantConst>());
         ok(req);
         wsText(R"({"type":"config_changed","what":"mic"})");
+    });
+
+    // Buzzer and notification LED (optional parts): on / off, and a test.
+    server.on(AsyncURIMatcher::exact("/api/notify"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        JsonDocument d;
+        notifyToJson(d.to<JsonObject>());
+        sendJson(req, d);
+    });
+    onJson("/api/notify", [](AsyncWebServerRequest* req, JsonDocument& d) {
+        notifyFromJson(d.as<JsonVariantConst>());
+        if (d["test"] | false) notifyTest();
+        ok(req);
     });
 
     // Reload every open page (admins and viewers). Admin only (token).

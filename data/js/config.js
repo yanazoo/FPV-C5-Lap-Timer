@@ -389,6 +389,26 @@ function renderC5Status(){
   el.innerHTML=h;
 }
 
+// ── Buzzer and notification LED ─────────────────────────────────────────
+function showNotify(d){
+  var b=document.getElementById('notifyBuzzer'),l=document.getElementById('notifyLed');if(!b||!l)return;
+  if(d){b.checked=!!d.buzzer;l.checked=!!d.led;}
+  document.getElementById('notifyBuzzerState').textContent=b.checked?'ON':'OFF';
+  document.getElementById('notifyLedState').textContent=l.checked?'ON':'OFF';
+}
+async function loadNotify(){
+  try{var r=await fetch('/api/notify');if(r.ok)showNotify(await r.json());}catch(e){}
+}
+async function saveNotify(test){
+  showNotify();
+  var body={buzzer:document.getElementById('notifyBuzzer').checked,led:document.getElementById('notifyLed').checked};
+  if(test)body.test=true;
+  try{
+    var r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    toast(r.ok?(test?'🔔 ピッピッと鳴らしました':'✓ ブザー・LED の設定を保存しました'):'⚠️ 保存エラー');
+  }catch(e){toast('⚠️ 接続エラー');}
+}
+
 // The netpack's address ("192.168.4.2:5761") as a link to its web page
 // (port 80, a new tab).
 function netpackLink(peer){

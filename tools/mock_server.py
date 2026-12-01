@@ -398,6 +398,7 @@ def apply_radio_vtx():
 OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps stay with it)
 
 
+NOTIFY = {"buzzer": True, "led": True}   # buzzer / notification LED on or off
 SYS = {"crashes": 1}   # 0 after "clear" on the settings tab
 FW = {"state": "idle", "latest": "", "phase": 0, "pct": 0, "error": "", "uploads": []}
 
@@ -625,6 +626,8 @@ class Handler(SimpleHTTPRequestHandler):
                                "viewers": viewers, "viewerLimit": CONN["viewHost"]})
         if p == "/api/update":
             return self.reply(fw_status())
+        if p == "/api/notify":
+            return self.reply(NOTIFY)
         if p == "/api/sys":
             return self.reply({"uptime": int(time.monotonic()), "reason": "restart", "boots": 12,
                                **({"crashes": 1, "lastCrash": "panic", "lastCrashAgo": 3} if SYS["crashes"]
@@ -759,6 +762,9 @@ class Handler(SimpleHTTPRequestHandler):
             if d.get("token", "") not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
             SYS["crashes"] = 0
+            return self.reply({"ok": True})
+        if p == "/api/notify":
+            NOTIFY.update({k: bool(d[k]) for k in NOTIFY if k in d})
             return self.reply({"ok": True})
         if p == "/api/mic":
             MIC.update({k: d[k] for k in MIC if k in d})
