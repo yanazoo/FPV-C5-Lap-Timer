@@ -50,11 +50,13 @@ function tRoster(id){
 }
 function tDot(id){var i=tour.pilots.indexOf(id);return '<span class="res-dot" style="background:'+PCOLORS[(i<0?0:i)%PCOLORS.length]+'"></span>';}
 // Handicap (3 lives only): the pilot starts the main event one life down.
-function tHc(id){return tPil(id).h?' <span class="tr-hc" title="ハンデ：ライフ −1 でスタート">ハンデ</span>':'';}
+function tHc(id){return tPil(id).h?' <span class="tr-hc" title="ハンデ：ライフ −'+tHcN()+' でスタート">ハンデ</span>':'';}
 // The VTX channel as the pilots set it (R5), or MHz when not in a band.
 function tChan(f){if(!f)return '未設定';for(var b in BANDS){var i=BANDS[b].f.indexOf(f);if(i>=0)return b+(i+1);}return f+'';}
 // Lives at the start of the main event (handicap: one fewer).
-function tStartLives(id){return tour.cfg.lives-(tPil(id).h&&tour.cfg.lives>1?1:0);}
+// Handicap (lives 3: −1; lives 4–5: −1 or −2): cfg.hcap, 1 when not saved.
+function tHcN(){return tour.cfg.hcap||1;}
+function tStartLives(id){return tPil(id).h?Math.max(1,tour.cfg.lives-tHcN()):tour.cfg.lives;}
 function tLife(n,max){var h='<span class="tr-life">';for(var i=0;i<max;i++)h+='<i'+(i<n?'':' class="off"')+'>●</i>';return h+'</span>';}
 
 // ── Heats ────────────────────────────────────────────────────────────────
@@ -280,7 +282,7 @@ function tSteps(){
   if(tour.stage!=='done'&&tour.rounds[tour.rounds.length-1].kind!=='final')h+='<span>…</span><span>決勝</span>';
   return h+'</div>';
 }
-function tCfgText(){var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0];var hn=tour.pilots.filter(id=>tPil(id).h).length;return 'ライフ '+c.lives+(hn?'・ハンデ '+hn+' 人':'')+(c.pair==='man'?'・手動':c.pair==='rand'?'・ランダム':'')+'・'+c.size+' 人・上位 '+c.adv+' 人・'+race.t;}
+function tCfgText(){var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0];var hn=tour.pilots.filter(id=>tPil(id).h).length;return 'ライフ '+c.lives+(hn?'・ハンデ '+hn+' 人（−'+tHcN()+'）':'')+(c.pair==='man'?'・手動':c.pair==='rand'?'・ランダム':'')+'・'+c.size+' 人・上位 '+c.adv+' 人・'+race.t;}
 function tHeatHtml(ri,hi,isNext){
   var r=tour.rounds[ri],h=r.heats[hi],done=!!h.res,cur=tour.cur&&tour.cur.r===ri&&tour.cur.h===hi;
   var tag=done?'<span class="tr-tag done">終了</span>':cur?'<span class="tr-tag next">レース画面に設定中</span>':isNext?'<span class="tr-tag next">次</span>':'<span class="tr-tag">待ち</span>';
@@ -383,9 +385,9 @@ function tCreateHtml(){
     +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"><span class="res-muted" style="white-space:nowrap">'+tToday()+'</span>')
     +'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">参加パイロット</label><div style="flex:1"><div class="tr-chips" id="tdPilots"></div>'
     +'<div class="tr-step" style="margin-top:6px"><span id="tdCount"></span>　<a href="#" onclick="tDraftAll(true);return false" style="color:var(--accent)">全員</a>・<a href="#" onclick="tDraftAll(false);return false" style="color:var(--accent)">解除</a></div></div></div>'
-    +tRow('ライフ',tSel('tdLives',[[1,'1（シングル：1 回負けで敗退）'],[2,'2（ダブル：2 回負けで敗退）'],[3,'3（トリプル：3 回負けで敗退）']],d.lives))
-    +(d.lives===3?tRow('ハンデ制',tSel('tdHcap',[[0,'なし'],[1,'あり']],d.hcap))
-      +(d.hcap?'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">ハンデの人</label><div style="flex:1"><div class="tr-chips" id="tdHPilots"></div><div class="tr-step" style="margin-top:6px">選んだ人は −1（ライフ 2）から始まります。</div></div></div>':''):'')
+    +tRow('ライフ',tSel('tdLives',[[1,'1（シングル：1 回負けで敗退）'],[2,'2（ダブル：2 回負けで敗退）'],[3,'3（トリプル：3 回負けで敗退）'],[4,'4（4 回負けで敗退）'],[5,'5（5 回負けで敗退）']],d.lives))
+    +(d.lives>=3?tRow('ハンデ制',tSel('tdHcap',d.lives===3?[[0,'なし'],[1,'あり（−1）']]:[[0,'なし'],[1,'−1'],[2,'−2']],d.hcap))
+      +(d.hcap?'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">ハンデの人</label><div style="flex:1"><div class="tr-chips" id="tdHPilots"></div><div class="tr-step" style="margin-top:6px">選んだ人は −'+d.hcap+'（ライフ '+(d.lives-d.hcap)+'）から始まります。</div></div></div>':''):'')
     +tRow('1 ヒートの人数',tSel('tdSize',[2,3,4,5,6,7,8].map(n=>[n,n+' 人']),d.size))
     +tRow('勝ち上がり','<span id="tdAdvBox" style="flex:1;display:flex"></span>')
     +tRow('組み合わせ',tSel('tdPair',[['rand','ランダム（自動）'],['man','手動（ヒートを入れ替え）']],d.pair))
@@ -407,7 +409,7 @@ function tDraftShow(){
   document.getElementById('tdCount').textContent=d.pick.length+' 人を選択中';
   var n=d.pick.length,e=document.getElementById('tdEst');
   if(n<2){e.textContent='2 人以上選んでください。';return;}
-  var est=tEstimate({lives:d.lives,hn:d.lives===3&&d.hcap?d.hpick.length:0,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},n),race=TOUR_RACES.find(x=>x.k===d.race);
+  var est=tEstimate({lives:d.lives,hn:d.lives>=3&&d.hcap?d.hpick.length:0,hcap:d.hcap,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},n),race=TOUR_RACES.find(x=>x.k===d.race);
   var per=race.sec?race.sec/60+2:Math.max(3,Math.round(2+race.laps*0.4)),tot=est.q+est.m;
   e.innerHTML='見込み：'+(est.q?'予選 '+est.q+' ヒート ＋ ':'')+'本戦 約 '+est.m+' ヒート ＝ <b style="color:var(--tx)">約 '+tot+' ヒート</b>（1 ヒート '+per+' 分なら 約 '+Math.round(tot*per)+' 分）<br>同じ周波数のパイロットは、なるべく別のヒートにします。';
 }
@@ -418,7 +420,7 @@ function tDraftRead(){
   var lv=d.lives,hc=d.hcap;d.lives=+v('tdLives').value;
   if(v('tdHcap'))d.hcap=+v('tdHcap').value;
   if(v('tdHPilots'))d.hpick=[...document.querySelectorAll('#tdHPilots input[data-hid]')].filter(x=>x.checked).map(x=>+x.dataset.hid);
-  if(d.lives!==3)d.hcap=0;
+  if(d.lives<3)d.hcap=0;else if(d.lives===3&&d.hcap>1)d.hcap=1;
   d.size=+v('tdSize').value;d.adv=+(v('tdAdv')?v('tdAdv').value:d.adv);d.quals=+v('tdQuals').value;d.pair=v('tdPair').value;d.rule=v('tdRule').value;d.race=v('tdRace').value;
   // the handicap rows come and go with lives 3 / ハンデ制
   if(lv!==d.lives||hc!==d.hcap){renderTour();return;}
@@ -431,10 +433,10 @@ async function tourCreate(){
   // pilots are found by name in each heat: the same name twice can't be told apart
   var nm=d.pick.map(id=>rosterById[id]&&rosterById[id].name),dup=nm.filter((x,i)=>nm.indexOf(x)!==i);
   if(dup.length){toast('⚠️ 同じ名前のパイロットがいます：'+dup[0]+'（名前を変えてください）',5000);return;}
-  var t={v:1,name:((d.name||'').trim()||'大会')+' '+tToday(),created:Date.now(),cfg:{lives:d.lives,pair:d.pair,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
+  var t={v:1,name:((d.name||'').trim()||'大会')+' '+tToday(),created:Date.now(),cfg:{lives:d.lives,hcap:d.lives>=3&&d.hcap&&d.hpick.length?d.hcap:0,pair:d.pair,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
     pilots:[],pil:{},rounds:[],stage:'qual',cur:null};
   // pilots keep their roster order; ids are their place in the tournament
-  rosterData.filter(r=>d.pick.indexOf(r.id)>=0).forEach((r,i)=>{t.pilots.push(i);t.pil[i]={name:r.name,freq:r.freq||0,ri:r.id};if(d.lives===3&&d.hcap&&d.hpick.indexOf(r.id)>=0)t.pil[i].h=1;});
+  rosterData.filter(r=>d.pick.indexOf(r.id)>=0).forEach((r,i)=>{t.pilots.push(i);t.pil[i]={name:r.name,freq:r.freq||0,ri:r.id};if(d.lives>=3&&d.hcap&&d.hpick.indexOf(r.id)>=0)t.pil[i].h=1;});
   tour=t;
   if(t.cfg.quals>0)t.rounds.push(tQualRound(0));
   else{t.seed=d.pair==='rand'?tShuffle(t.pilots):t.pilots.slice();tStartMain();}
