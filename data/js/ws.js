@@ -285,6 +285,7 @@ async function loadRoster(tries){
     if(editingRosterId===null)renderRoster();
     applyActiveToSlots();
     if(tries){buildRaceCards();buildCalibCards();}   // a late roster: show it
+    if(typeof tour!=='undefined'&&tour&&typeof renderTour==='function')renderTour();   // a VTX changed: the heats' channels
     if(typeof loadTour==='function'&&!window.tourAsked){window.tourAsked=true;loadTour();}   // the race tab's banner
   }catch(e){
     tries=tries||0;

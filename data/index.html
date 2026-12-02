@@ -353,7 +353,8 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .tr-heat{border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--sf)}
 .tr-heat.next{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .tr-heat .h{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px}
-.tr-heat .h b{font-size:14px}
+.tr-heat .h b{font-size:14px;white-space:nowrap}
+.tr-heat .h{flex-wrap:wrap}.tr-heat .h .tr-tag{white-space:nowrap}
 .tr-tag{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--sf2);color:var(--muted)}
 .tr-tag.next{background:var(--accent);color:#fff}
 .tr-tag.done{background:rgba(63,185,80,.18);color:var(--ok)}
@@ -361,6 +362,7 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .tr-p.ed{cursor:pointer;border-radius:6px}.tr-p.ed:hover{background:var(--sf2)}
 .tr-p.sel{background:rgba(88,166,255,.25);box-shadow:0 0 0 1px var(--accent) inset}
 .tr-tag.warn{background:rgba(227,179,65,.18);color:#e3b341}
+.tr-fix{margin-top:8px;padding:8px;border:1px dashed #e3b341;border-radius:6px}
 .tr-ch{font-family:monospace;font-size:11px;color:var(--muted)}
 .tr-adv{font-size:11px;font-weight:700;color:var(--ok)}
 .tr-out{font-size:11px;font-weight:700;color:var(--err)}

@@ -35,6 +35,9 @@ async function saveTour(msg){
 // ── Pilots ───────────────────────────────────────────────────────────────
 function tPil(id){return tour.pil[id]||{name:'?',freq:0};}
 function tName(id){return tPil(id).name;}
+// Its VTX now: the roster's (a pilot's radio can change it), else as it was
+// when the tournament started.
+function tFreq(id){var ri=tRoster(id),r=ri>=0?rosterById[ri]:null;return (r?r.freq:tPil(id).freq)||0;}
 // Its roster index now (by name; the index it had if the name changed).
 function tRoster(id){
   var p=tPil(id),r=rosterData.find(x=>x.name===p.name);
@@ -58,7 +61,7 @@ function tSplit(ids,size){
   var n=ids.length;if(!n)return [];
   var k=Math.max(1,Math.ceil(n/size)),hs=[];for(var i=0;i<k;i++)hs.push([]);
   ids.forEach((id,i)=>{var r=Math.floor(i/k),c=i%k;hs[r%2?k-1-c:c].push(id);});
-  var fq=id=>tPil(id).freq||0;
+  var fq=tFreq;
   for(var a=0;a<k;a++)for(var x=0;x<hs[a].length;x++){
     var f=fq(hs[a][x]);if(!f||hs[a].filter(y=>fq(y)===f).length<2)continue;
     swap:for(var b=0;b<k;b++){if(b===a)continue;
@@ -280,9 +283,40 @@ function tHeatHtml(ri,hi,isNext){
   var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
   var adv=r.kind==='main'?tHeatAdv(h):0;
   var list=done?h.res.map((x,i)=>'<div class="tr-p"><span class="tr-ch">'+(i+1)+' 位</span><span>'+tDot(x.id)+esc(tName(x.id))+'</span><span class="tr-step">'+x.laps+' 周 '+(x.laps?fmt(x.total):'')+'</span><span>'+(r.kind==='main'?(i<adv?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>').join('')
-    :h.pilots.map((id,i)=>{var p=tPil(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch">Ch'+(i+1)+(p.freq?' '+p.freq:'')+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+(r.kind!=='qual'?tLife(tour.lives[id],tour.cfg.lives):'')+'</span><span></span></div>';}).join('');
-  var fq=h.pilots.map(id=>tPil(id).freq||0).filter(f=>f),clash=!done&&fq.some((f,i)=>fq.indexOf(f)!==i);
-  return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+(clash?'<span class="tr-tag warn">⚠ 同じ周波数</span>':'')+'<span style="flex:1"></span>'+btn+'</div>'+list+'</div>';
+    :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch">Ch'+(i+1)+(f?' '+f:'')+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+(r.kind!=='qual'?tLife(tour.lives[id],tour.cfg.lives):'')+'</span><span></span></div>';}).join('');
+  var dup=done?[]:tClash(h),fix=dup.length&&isAuthed&&!cur;
+  return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+(dup.length?'<span class="tr-tag warn"'+(fix?' style="cursor:pointer" onclick="tFixOpen('+ri+','+hi+')"':'')+'>⚠ 同じ周波数'+(fix?' ▶ 変える':'')+'</span>':'')+'<span style="flex:1"></span>'+btn+'</div>'+list+(fix&&tFixAt&&tFixAt.r===ri&&tFixAt.h===hi?tFixHtml(h,dup):'')+'</div>';
+}
+// Pilots in heat h sharing a frequency with another one there.
+function tClash(h){var fs=h.pilots.map(tFreq);return h.pilots.filter((id,i)=>fs[i]&&fs.indexOf(fs[i])!==fs.lastIndexOf(fs[i]));}
+// Changing one of them to a free channel (the pilot's roster entry; the quad's
+// VTX is changed by the pilot).
+var tFixAt=null;
+function tFixOpen(ri,hi){tFixAt=tFixAt&&tFixAt.r===ri&&tFixAt.h===hi?null:{r:ri,h:hi};renderTour();}
+function tFixHtml(h,dup){
+  var used=h.pilots.map(tFreq),opts='';
+  for(var b in BANDS){var g='';BANDS[b].f.forEach((f,i)=>{if(f>=F_MIN&&f<=F_MAX&&used.indexOf(f)<0)g+='<option value="'+f+'">'+b+(i+1)+' '+f+'</option>';});if(g)opts+='<optgroup label="'+BANDS[b].name+'">'+g+'</optgroup>';}
+  var sel='background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:5px 6px;font-size:13px';
+  return '<div class="tr-fix"><div class="tr-step">重なっている人のチャネルを変えます（パイロット情報を書き換えます。機体の VTX はパイロットが合わせてください）</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><select id="tfxP" style="'+sel+'">'+dup.map(id=>'<option value="'+id+'">'+esc(tName(id))+'（'+freqLabel(tFreq(id))+'）</option>').join('')+'</select>'
+    +'<span>▶</span><select id="tfxF" style="'+sel+'">'+opts+'</select>'
+    +'<button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tFixApply()">変更</button><button class="btn-secondary" style="font-size:12px;padding:5px 10px" onclick="tFixOpen('+tFixAt.r+','+tFixAt.h+')">やめる</button></div></div>';
+}
+async function tFixApply(){
+  if(!isAuthed||!tFixAt)return;
+  if(raceRunning){toast('⚠️ レース中は変えられません');return;}
+  var id=+document.getElementById('tfxP').value,f=+document.getElementById('tfxF').value,ri=tRoster(id),rec=ri>=0?rosterById[ri]:null;
+  if(!rec){toast('⚠️ パイロット情報にいません：'+tName(id),5000);return;}
+  if(!f)return;
+  try{
+    var r=await fetch('/api/pilots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ri,name:rec.name,yomi:rec.yomi||'',freq:f})});
+    if(r.status===507){toast(NVS_FULL,6000);return;}
+    if(!r.ok){toast('⚠️ 更新エラー');return;}
+  }catch(e){toast('⚠️ 接続エラー');return;}
+  tPil(id).freq=f;tFixAt=null;
+  await saveTour();
+  await loadRoster();buildRaceCards();buildCalibCards();renderTour();
+  toast('✓ '+rec.name+' を '+freqLabel(f)+' にしました。機体の VTX も合わせてください',6000);
 }
 // Manual pairing: a heat not flown and not on the race screen can change.
 var tSwapSel=null;
