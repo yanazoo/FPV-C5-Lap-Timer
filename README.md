@@ -6,6 +6,7 @@
 > **書き込み・更新はここから**
 > - **Web 書き込みページ**（PC の Chrome / Edge と USB。PlatformIO 不要）：https://yanazoo.github.io/FPV-C5-Lap-Timer/
 > - **最新リリース**（リリースノート・ビルド済みファイル）：https://github.com/yanazoo/FPV-C5-Lap-Timer/releases/latest
+> - **今までの情報は SD 保存でバックアップしてからバージョン UP してください。**
 > - タイマーは設定タブの「⬆️ ファーム更新」からも更新できます（ネットから・ファイルから）。詳しくは「[ファームの更新](docs/manual/update.md#ファームの更新)」。
 
 ### 最大 8 機を同時に計測

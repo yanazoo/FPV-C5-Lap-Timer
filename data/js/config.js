@@ -1059,7 +1059,7 @@ async function fwPickWrite(){
   if(cv&&!older){fwSay('今の版（'+s.version+'）より前の版を入れてください。新しい版へは「最新版を確認」から更新します','var(--warn)');return;}
   var msg=tag+' を書き込みます。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。';
   if(older)msg+='\n\n前の版に戻します。新しい版で足した機能と設定は使えなくなります（設定は残るので、また新しい版にすれば戻ります）。'
-    +(fwCmp(v,[3,0,0])<0?'\nv3.0.0 より前の版はパイロット情報を読めません（最初の 4 人に戻ります）。先に設定タブ「💾 SDカード」のパイロット情報「📥 保存」をして、戻したあとに「📤 復元」してください（20 人まで）。大会の記録も使えません。':'');
+    +(fwCmp(v,[3,0,0])<0?'\n今までの情報は SD 保存でバックアップしてからバージョンを変えてください。大会の記録も使えません。':'');
   if(!confirm(msg+fwTourNote()))return;
   clearInterval(fwPoll);
   document.getElementById('fwOnlineBtn').style.display='none';

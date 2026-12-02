@@ -83,9 +83,8 @@ static const uint32_t kElrsVer = 1;   // bump when ElrsSettings' layout changes
 // Each pilot in one record ("q0".."q39", the count in "n"): 6 NVS entries
 // a pilot, so 40 fit (the NVS partition, 20 KB, also holds the WiFi
 // calibration and every other setting). Up to v2.4.x each pilot took three
-// keys ("p" / "c" / "u", the count in "count"): read once and rewritten as
-// records at the first start. Firmware before v3.0.0 doesn't read records:
-// going back there, the pilots come back from the SD card backup.
+// keys ("p" / "c" / "u", the count in "count"), not read any more: either
+// way, the pilots move over through the SD card backup.
 struct PilotRec {
     PilotRoster p;
     CalibConfig c;
@@ -252,12 +251,12 @@ void loadAll() {
     if (prefs.isKey("crt")) prefs.clear();
     prefs.end();
     prefs.begin("pilots", true);
-    // Never saved a roster (a new or erased timer): start with the default
-    // pilots below. A roster emptied by hand has its count (0) and stays empty.
-    bool records = prefs.isKey("n");
-    bool freshRoster = !records && !prefs.isKey("count");
-    bool oldKeys = !records && !freshRoster;   // saved by v2.4.x or before: rewrite as records
-    rosterCount = constrain(prefs.getInt(records ? "n" : "count", 0), 0, MAX_REGISTERED);
+    // No roster in records (a new or erased timer, or one saved by v2.4.x or
+    // before): start with the default pilots below (the old keys go); the
+    // pilots come back from the SD card backup. A roster emptied by hand has
+    // its count (0) and stays empty.
+    bool freshRoster = !prefs.isKey("n");
+    rosterCount = constrain(prefs.getInt("n", 0), 0, MAX_REGISTERED);
     for (int i = 0; i < rosterCount; i++) {
         char key[16];
         PilotRec rec;
@@ -272,25 +271,10 @@ void loadAll() {
             utf8::copy(roster[i].bind, roster[i].bind, sizeof roster[i].bind);
             continue;
         }
-        // The old keys (v2.4.x and before, and pilots 1-20 of a v3.0.0 test build).
-        snprintf(key, sizeof key, "p%d", i);
-        if (prefs.getBytes(key, &roster[i], sizeof roster[i]) != sizeof roster[i]) {
-            memset(&roster[i], 0, sizeof roster[i]);
-            snprintf(roster[i].name, sizeof roster[i].name, "Pilot %d", i + 1);
-        }
-        roster[i].name[sizeof roster[i].name - 1] = '\0';
-        roster[i].yomi[sizeof roster[i].yomi - 1] = '\0';
-        roster[i].bind[sizeof roster[i].bind - 1] = '\0';
-        // A name stored cut in the middle of a character (older firmware):
-        // drop the half character, or no browser can keep its WebSocket.
-        utf8::copy(roster[i].name, roster[i].name, sizeof roster[i].name);
-        utf8::copy(roster[i].yomi, roster[i].yomi, sizeof roster[i].yomi);
-        utf8::copy(roster[i].bind, roster[i].bind, sizeof roster[i].bind);
-        snprintf(key, sizeof key, "c%d", i);
-        if (prefs.getBytes(key, &rosterCal[i], sizeof rosterCal[i]) != sizeof rosterCal[i])
-            rosterCal[i] = {DEFAULT_ENTER, DEFAULT_EXIT};
-        snprintf(key, sizeof key, "u%d", i);
-        rosterUid[i].set = prefs.isKey(key) && prefs.getBytes(key, rosterUid[i].uid, 6) == 6;
+        memset(&roster[i], 0, sizeof roster[i]);   // a record missing (shouldn't happen)
+        snprintf(roster[i].name, sizeof roster[i].name, "Pilot %d", i + 1);
+        rosterCal[i] = {DEFAULT_ENTER, DEFAULT_EXIT};
+        rosterUid[i] = {};
     }
     prefs.end();
 
@@ -301,11 +285,6 @@ void loadAll() {
         for (int s = 0; s < MAX_ACTIVE; s++) activePilots[s] = rosterValid(tmp[s]) ? tmp[s] : -1;
     prefs.end();
     if (freshRoster) seedDefaultPilots();
-    else if (oldKeys) {
-        saveRosterAll();   // the old keys go, the records go in (fewer NVS entries)
-        saveActive();
-        Serial.printf("[NVS] %d pilots rewritten as records\n", rosterCount);
-    }
 
     prefs.begin("settings", true);
     Settings st;
