@@ -775,11 +775,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({"ok": False, "reason": "login"}, 403)
             SYS["crashes"] = 0
             return self.reply({"ok": True})
-        if p == "/api/tour":
-            if d.get("token", "") not in live_sessions():
+        if p == "/api/tour":   # ?token=, the body is the tournament (as src/http_routes.cpp)
+            q = parse_qs(urlparse(self.path).query)
+            if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
+            if not raw or len(raw) > 256 * 1024:
+                return self.reply({"ok": False, "reason": "size"}, 413)
             TOUR.clear()
-            TOUR.update(d.get("tour") or {})
+            TOUR.update(d or {})
             broadcast({"type": "tour_changed"})
             return self.reply({"ok": True})
         if p == "/api/notify":

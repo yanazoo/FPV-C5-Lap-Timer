@@ -22,7 +22,7 @@ async function loadTour(){
 }
 async function saveTour(msg){
   try{
-    var r=await fetch('/api/tour',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:authToken,tour:tour||{}})});
+    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
     if(r.status===403){toast('🔒 ログインし直してください');return false;}
     if(!r.ok){toast('⚠️ 大会の保存エラー');return false;}
     if(msg)toast(msg);
@@ -37,7 +37,11 @@ function tName(id){return tPil(id).name;}
 function tRoster(id){
   var p=tPil(id),r=rosterData.find(x=>x.name===p.name);
   if(r)return r.id;
-  return rosterById[p.ri]?p.ri:-1;
+  // renamed: the index it had, unless that is now someone else in the
+  // tournament (a pilot deleted moves the ones after it)
+  var o=rosterById[p.ri];
+  if(!o||tour.pilots.some(x=>x!==id&&tPil(x).name===o.name))return -1;
+  return p.ri;
 }
 function tDot(id){var i=tour.pilots.indexOf(id);return '<span class="res-dot" style="background:'+PCOLORS[(i<0?0:i)%PCOLORS.length]+'"></span>';}
 function tLife(n,max){var h='<span class="tr-life">';for(var i=0;i<max;i++)h+='<i'+(i<n?'':' class="off"')+'>●</i>';return h+'</span>';}
@@ -337,6 +341,9 @@ function tDraftAll(on){tourDraft.pick=on?rosterData.map(r=>r.id):[];tDraftShow()
 async function tourCreate(){
   var d=tourDraft;
   if(d.pick.length<2){toast('⚠️ 2 人以上選んでください');return;}
+  // pilots are found by name in each heat: the same name twice can't be told apart
+  var nm=d.pick.map(id=>rosterById[id]&&rosterById[id].name),dup=nm.filter((x,i)=>nm.indexOf(x)!==i);
+  if(dup.length){toast('⚠️ 同じ名前のパイロットがいます：'+dup[0]+'（名前を変えてください）',5000);return;}
   var t={v:1,name:(d.name||'').trim()||'大会',created:Date.now(),cfg:{lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
     pilots:[],pil:{},rounds:[],stage:'qual',cur:null};
   // pilots keep their roster order; ids are their place in the tournament
