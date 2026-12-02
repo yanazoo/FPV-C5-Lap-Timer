@@ -79,7 +79,7 @@ function dropAuth(){
 function applyAuthState(){
   document.body.classList.toggle('viewer',!isAuthed);
   var ab=document.getElementById('authBtn');
-  if(ab)ab.textContent=isAuthed?'ログアウト':'ログイン';
+  if(ab)ab.textContent=isAuthed?'Logout':'Login';
   if(typeof setBtns==='function')setBtns(raceRunning);
   ['btnStart','btnStop','btnClear'].forEach(function(id){
     var b=document.getElementById(id);if(b)b.title=isAuthed?'':'管理者ログインが必要です';
