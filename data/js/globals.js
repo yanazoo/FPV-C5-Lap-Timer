@@ -98,13 +98,13 @@ function rssiPct(v){return Math.max(0,Math.min(100,((v-100)/(900-100))*100));}
 var sdPollSent=null;   // what the timer was last told (null: not told, or it failed)
 function switchTab(tab){
   // Soft auth gate — non-race tabs require admin login.
-  if(tab!=='race'&&!isAuthed){pendingTab=tab;openLoginModal();return;}
+  if(tab!=='race'&&tab!=='tour'&&!isAuthed){pendingTab=tab;openLoginModal();return;}
   if(tab!=='calib'&&typeof zoomId!=='undefined'&&zoomId>=0)closeCalibZoom();
   activeTab=tab;
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('pane-'+tab).classList.add('active');
-  document.querySelectorAll('.tab-btn')[['race','config','calib','sd'].indexOf(tab)].classList.add('active');
+  document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd'].indexOf(tab)].classList.add('active');
   // Returning to a tab: repaint its live widgets immediately (the hot RSSI
   // path only touches the DOM of the currently-active tab).
   if(tab==='race')slots.forEach(p=>updateRaceCard(p));
@@ -131,6 +131,7 @@ function switchTab(tab){
     },50);
   }
   if(tab==='sd') refreshSdFiles();
+  if(tab==='tour'&&typeof loadTour==='function')loadTour();
   if(tab==='config'){
     if(typeof loadPasswordField==='function')loadPasswordField();
     loadElrsSettings();loadNetSettings();loadConnLimits();loadSysInfo();loadNotify();loadFwInfo();renderC5Status();renderVoiceInfo();

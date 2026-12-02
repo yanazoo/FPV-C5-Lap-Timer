@@ -336,7 +336,35 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .modal-actions button{flex:1}
 .lapTable tbody tr.deletable{cursor:pointer}
 .lapTable tbody tr.deletable:hover td{background:rgba(255,255,255,.05)}
-.tab-btn.locked{opacity:.55}   /* needs a login: dimmed (no icon, so the tabs stay on one line) */
+.tab-btn.locked{opacity:.55}
+/* Tournament (life system) */
+.tr-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tr-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--bd);border-radius:999px;font-size:12px;background:var(--sf2);cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500;color:var(--tx);width:auto!important}
+.tr-chip.on{border-color:var(--accent);background:rgba(88,166,255,.15)}
+.tr-chip input{width:14px;height:14px;margin:0}
+.tr-est{font-size:12px;color:var(--muted);background:var(--sf2);border-radius:8px;padding:8px 10px;margin-top:6px}
+.tr-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.tr-head b{font-size:16px}
+.tr-step{font-size:11px;color:var(--muted)}
+.tr-steps{display:flex;gap:4px;margin:6px 0 12px;flex-wrap:wrap}
+.tr-steps span{flex:1;min-width:44px;text-align:center;font-size:11px;padding:4px 0;border-radius:4px;background:var(--sf2);color:var(--muted)}
+.tr-steps span.done{background:rgba(63,185,80,.18);color:var(--ok)}
+.tr-steps span.now{background:var(--accent);color:#fff;font-weight:700}
+.tr-heat{border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--sf)}
+.tr-heat.next{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.tr-heat .h{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px}
+.tr-heat .h b{font-size:14px}
+.tr-tag{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--sf2);color:var(--muted)}
+.tr-tag.next{background:var(--accent);color:#fff}
+.tr-tag.done{background:rgba(63,185,80,.18);color:var(--ok)}
+.tr-p{display:grid;grid-template-columns:72px 1fr auto auto;gap:6px;align-items:center;font-size:13px;padding:3px 0;border-top:1px solid var(--sf2)}
+.tr-ch{font-family:monospace;font-size:11px;color:var(--muted)}
+.tr-adv{font-size:11px;font-weight:700;color:var(--ok)}
+.tr-out{font-size:11px;font-weight:700;color:var(--err)}
+.tr-life{letter-spacing:1px;font-size:12px}
+.tr-life i{font-style:normal;color:#f85149}.tr-life i.off{color:#30363d}
+.tr-banner{align-items:center;gap:10px;flex-wrap:wrap;background:rgba(88,166,255,.12);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px}
+.tr-banner b{font-size:14px}   /* needs a login: dimmed (no icon, so the tabs stay on one line) */
 
 @media(max-width:900px){.calib-grid{grid-template-columns:1fr 1fr}}
 /* Race cards: 8 across on wide PC windows, 4 across on phones held sideways
@@ -459,6 +487,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <span id="statusMsg"></span>
     <nav class="tab-bar">
       <button class="tab-btn active" onclick="switchTab('race')">Race</button>
+      <button class="tab-btn"        onclick="switchTab('tour')">大会</button>
       <button class="tab-btn"        onclick="switchTab('config')">設定</button>
       <button class="tab-btn"        onclick="switchTab('calib')">Calib</button>
       <button class="tab-btn"        onclick="switchTab('sd')">SD</button>
@@ -471,6 +500,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 
 <!-- ═══════════════════════════ RACE ═══════════════════════════ -->
 <section id="pane-race" class="tab-pane active">
+  <div id="tourBanner" class="tr-banner" style="display:none"></div>
   <div class="race-controls">
     <div id="waitLabel">レーススタートまで</div>
     <div id="timer">00:00</div>
@@ -488,6 +518,9 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   <div class="pilot-race-grid" id="pilotGrid"></div>
   <div id="noPilotsMsg" style="display:none;padding:24px;text-align:center;color:var(--muted);font-size:13px">使用中のチャネルがありません。設定タブでパイロットに VTX チャンネルを設定し、Ch に割り当ててください。</div>
 </section>
+
+<!-- ═══════════════════════════ TOURNAMENT ════════════════════════ -->
+<section id="pane-tour" class="tab-pane"><div id="tourBody"></div></section>
 
 <!-- ═══════════════════════════ CONFIG ════════════════════════ -->
 <section id="pane-config" class="tab-pane">
@@ -1029,7 +1062,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 </section>
 
 </main>
-<footer><p>FPV C5 Lap Timer — FPVGate C5MK + ELRS OSD — MAX 20 pilots</p></footer>
+<footer><p>FPV C5 Lap Timer — FPVGate C5MK + ELRS OSD — MAX 40 pilots</p></footer>
 
 <!-- ═══════════════════════════ LOGIN MODAL ═══════════════════════ -->
 <!-- The race's RSSI record of one pilot ("RSSI" on a race card): count again -->
@@ -1191,7 +1224,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 // The timer's own page is built with these scripts inline instead
 // (tools/webui_build.py): one request for the whole page.
 (function(){
-  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','ws'];
+  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','tour','ws'];
   function load(i,tries){
     if(i>=files.length)return;
     var s=document.createElement('script');

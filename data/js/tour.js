@@ -1,0 +1,360 @@
+'use strict';
+
+// ── Tournament (life system) ────────────────────────────────────────────
+// Every pilot has lives; losing a heat (not in the top "adv") costs one,
+// at 0 the pilot is out. Lives 1 / 2 / 3 make single / double / triple
+// elimination. Optional qualifying rounds seed the pilots first. Each main
+// round puts pilots with the same lives together (by seed); when no more
+// than one heat's worth are left, they fly the final.
+// The browser runs it all; the timer keeps the state (/api/tour, LittleFS)
+// so every browser sees it and it survives a restart. Pilots are kept by
+// name (and their roster index at the time), so editing the roster doesn't
+// mix them up.
+
+var tour=null;          // the tournament, or null
+var tourDraft=null;     // the create form's choices
+var TOUR_RULES={laps:'周回数 → トータルタイム',best:'最速ラップ',c3:'連続 3 周のベスト'};
+var TOUR_RACES=[{k:'l3',t:'3 周',laps:3},{k:'l4',t:'4 周',laps:4},{k:'l5',t:'5 周',laps:5},{k:'t120',t:'2 分間の周回数',sec:120},{k:'t180',t:'3 分間の周回数',sec:180}];
+
+async function loadTour(){
+  try{var r=await fetch('/api/tour',{cache:'no-store'});if(!r.ok)return;var d=await r.json();tour=d&&d.v?d:null;}catch(e){return;}
+  renderTour();renderTourBanner();
+}
+async function saveTour(msg){
+  try{
+    var r=await fetch('/api/tour',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:authToken,tour:tour||{}})});
+    if(r.status===403){toast('🔒 ログインし直してください');return false;}
+    if(!r.ok){toast('⚠️ 大会の保存エラー');return false;}
+    if(msg)toast(msg);
+    return true;
+  }catch(e){toast('⚠️ 接続エラー');return false;}
+}
+
+// ── Pilots ───────────────────────────────────────────────────────────────
+function tPil(id){return tour.pil[id]||{name:'?',freq:0};}
+function tName(id){return tPil(id).name;}
+// Its roster index now (by name; the index it had if the name changed).
+function tRoster(id){
+  var p=tPil(id),r=rosterData.find(x=>x.name===p.name);
+  if(r)return r.id;
+  return rosterById[p.ri]?p.ri:-1;
+}
+function tDot(id){var i=tour.pilots.indexOf(id);return '<span class="res-dot" style="background:'+PCOLORS[(i<0?0:i)%PCOLORS.length]+'"></span>';}
+function tLife(n,max){var h='<span class="tr-life">';for(var i=0;i<max;i++)h+='<i'+(i<n?'':' class="off"')+'>●</i>';return h+'</span>';}
+
+// ── Heats ────────────────────────────────────────────────────────────────
+// ids split into heats of at most `size`, sizes within one of each other,
+// seeds spread snake-wise; pilots on the same frequency kept apart where a
+// swap with another heat allows it.
+function tSplit(ids,size){
+  var n=ids.length;if(!n)return [];
+  var k=Math.max(1,Math.ceil(n/size)),hs=[];for(var i=0;i<k;i++)hs.push([]);
+  ids.forEach((id,i)=>{var r=Math.floor(i/k),c=i%k;hs[r%2?k-1-c:c].push(id);});
+  var fq=id=>tPil(id).freq||0;
+  for(var a=0;a<k;a++)for(var x=0;x<hs[a].length;x++){
+    var f=fq(hs[a][x]);if(!f||hs[a].filter(y=>fq(y)===f).length<2)continue;
+    swap:for(var b=0;b<k;b++){if(b===a)continue;
+      for(var y=0;y<hs[b].length;y++){
+        var g=fq(hs[b][y]);
+        if(hs[b].some((z,j)=>j!==y&&fq(z)===f)||hs[a].some((z,j)=>j!==x&&g&&fq(z)===g))continue;
+        var t=hs[a][x];hs[a][x]=hs[b][y];hs[b][y]=t;break swap;
+      }}
+  }
+  return hs;
+}
+function tHeatAdv(h){return Math.min(tour.cfg.adv,h.pilots.length-1);}
+
+// Qualifying round r: the same split, the order turned for each round so
+// the heats mix.
+function tQualRound(r){
+  var ids=tour.pilots.slice(),off=(r*Math.max(1,Math.ceil(ids.length/tour.cfg.size)))%Math.max(1,ids.length);
+  ids=ids.slice(off).concat(ids.slice(0,off));
+  return {kind:'qual',no:r+1,heats:tSplit(ids,tour.cfg.size).map(p=>({pilots:p}))};
+}
+// The next main round, or the final.
+function tMainRound(no){
+  var alive=tour.seed.filter(id=>tour.lives[id]>0);
+  // The final: one heat's worth left (after at least one round, so a small
+  // field still flies an elimination round first).
+  if(alive.length<=tour.cfg.size&&no>1)return {kind:'final',no:no,heats:[{pilots:alive}]};
+  var byLife={};alive.forEach(id=>{(byLife[tour.lives[id]]=byLife[tour.lives[id]]||[]).push(id);});
+  var groups=Object.keys(byLife).map(Number).sort((a,b)=>b-a).map(l=>byLife[l]);
+  // a group of one can't race on its own: it joins the next group (or the last)
+  for(var i=0;i<groups.length;i++)if(groups[i].length<2&&groups.length>1){
+    if(i+1<groups.length){groups[i+1]=groups[i].concat(groups[i+1]);groups.splice(i,1);i--;}
+    else{groups[i-1]=groups[i-1].concat(groups[i]);groups.splice(i,1);}
+  }
+  var heats=[];groups.forEach(g=>tSplit(g,tour.cfg.size).forEach(p=>heats.push({pilots:p})));
+  return {kind:'main',no:no,heats:heats};
+}
+
+// ── Results ──────────────────────────────────────────────────────────────
+function tBest3(laps){var b=0;for(var i=0;i+2<laps.length;i++){var s=laps[i]+laps[i+1]+laps[i+2];if(!b||s<b)b=s;}return b;}
+// Orders results (objects with laps, total, best, c3, and seed) by a rule.
+function tSort(rows,rule){
+  var seed=id=>{var i=tour.seed?tour.seed.indexOf(id):-1;return i<0?999:i;};
+  var byLaps=(a,b)=>(b.laps-a.laps)||((a.laps?a.total:0)-(b.laps?b.total:0))||(seed(a.id)-seed(b.id));
+  var byKey=k=>(a,b)=>((a[k]?0:1)-(b[k]?0:1))||(a[k]-b[k])||byLaps(a,b);
+  return rows.slice().sort(rule==='best'?byKey('best'):rule==='c3'?byKey('c3'):byLaps);
+}
+// The heat just flown, from the race tab's cards.
+function tReadHeat(h){
+  return h.pilots.map(id=>{
+    var ri=tRoster(id),p=slots.find(s=>s.rosterIdx===ri&&slotInUse(s));
+    if(!p)return {id:id,laps:0,total:0,best:0,c3:0};
+    var laps=(p.rows||[]).filter(r=>r.label!=='HS').map(r=>r.lapMs);
+    return {id:id,laps:completedLaps(p),total:p.cumulative||0,best:p.bestLapMs||0,c3:tBest3(laps)};
+  });
+}
+// Seeds after qualifying: each pilot's best heat by the rule.
+function tSeed(){
+  var best={};
+  tour.rounds.filter(r=>r.kind==='qual').forEach(r=>r.heats.forEach(h=>(h.res||[]).forEach(x=>{
+    var b=best[x.id];if(!b){best[x.id]=x;return;}
+    if(tSort([x,b],tour.cfg.rule)[0]===x)best[x.id]=x;
+  })));
+  var rows=tour.pilots.map(id=>best[id]||{id:id,laps:0,total:0,best:0,c3:0});
+  tour.seedRes=best;
+  // ties and pilots with no result keep the order they were entered in
+  tour.seed=tSort(rows,tour.cfg.rule).map(r=>r.id);
+}
+function tStartMain(){
+  if(!tour.seed)tour.seed=tour.pilots.slice();
+  tour.lives={};tour.wins={};tour.losses={};tour.out={};
+  tour.pilots.forEach(id=>{tour.lives[id]=tour.cfg.lives;tour.wins[id]=0;tour.losses[id]=0;});
+  tour.stage='main';
+  tour.rounds.push(tMainRound(1));
+}
+// After the last heat of a round: the next round, the main event or the end.
+function tAdvance(){
+  var r=tour.rounds[tour.rounds.length-1];
+  if(r.heats.some(h=>!h.res))return;
+  if(r.kind==='qual'){
+    if(r.no<tour.cfg.quals){tour.rounds.push(tQualRound(r.no));return;}
+    tSeed();tStartMain();return;
+  }
+  if(r.kind==='final'){tFinish(r.heats[0].res.map(x=>x.id));return;}
+  var alive=tour.seed.filter(id=>tour.lives[id]>0);
+  if(alive.length<=1){tFinish(alive);return;}
+  tour.rounds.push(tMainRound(tour.rounds.filter(x=>x.kind!=='qual').length+1));
+}
+// The final order: the final, then the others by when they went out
+// (later first), wins, and seed.
+function tFinish(finalOrder){
+  var rest=tour.seed.filter(id=>finalOrder.indexOf(id)<0);
+  rest.sort((a,b)=>((tour.out[b]||0)-(tour.out[a]||0))||((tour.wins[b]||0)-(tour.wins[a]||0))||(tour.seed.indexOf(a)-tour.seed.indexOf(b)));
+  tour.final=finalOrder.concat(rest);
+  tour.stage='done';tour.cur=null;
+}
+// Takes the heat's result (rows sorted) into the tournament.
+function tRecord(ri,hi,rows){
+  var r=tour.rounds[ri],h=r.heats[hi];
+  h.res=rows.map(x=>({id:x.id,laps:x.laps,total:x.total,best:x.best,c3:x.c3}));
+  if(r.kind==='main'){
+    var adv=tHeatAdv(h);
+    h.res.forEach((x,i)=>{
+      if(i<adv)tour.wins[x.id]++;
+      else{tour.losses[x.id]++;tour.lives[x.id]--;if(tour.lives[x.id]<=0){tour.lives[x.id]=0;tour.out[x.id]=ri+1;}}
+    });
+  }
+  tour.cur=null;
+  tAdvance();
+}
+
+// The number of heats, from a quick run with made-up results.
+function tEstimate(cfg,n){
+  if(n<2)return {q:0,m:0};
+  var save=tour;
+  try{
+    tour={cfg:cfg,pilots:[],pil:{},rounds:[]};
+    for(var i=0;i<n;i++){tour.pilots.push(i);tour.pil[i]={name:'p'+i,freq:0};}
+    var q=0;
+    for(var r=0;r<cfg.quals;r++)q+=tQualRound(r).heats.length;
+    tour.seed=tour.pilots.slice();tStartMain();
+    var m=0,guard=0;
+    while(tour.stage==='main'&&guard++<200){
+      var rd=tour.rounds[tour.rounds.length-1];
+      for(var hi=0;hi<rd.heats.length;hi++){m++;var h=rd.heats[hi];tRecord(tour.rounds.length-1,hi,h.pilots.map(id=>({id:id,laps:0,total:0,best:0,c3:0})));}
+      if(tour.stage!=='main')break;
+    }
+    return {q:q,m:m};
+  }finally{tour=save;}
+}
+
+// ── Running a heat ───────────────────────────────────────────────────────
+async function tourLoadHeat(ri,hi){
+  if(!isAuthed)return;
+  if(raceRunning||slots.some(p=>p.lapCount>0)){toast('⚠️ レース中・ラップが残っている間は変えられません（クリアしてから）',4000);return;}
+  var h=tour.rounds[ri].heats[hi],ns=[];for(var s=0;s<N;s++)ns.push(-1);
+  var miss=[];
+  h.pilots.forEach((id,i)=>{var r=tRoster(id);if(r<0)miss.push(tName(id));else ns[i]=r;});
+  if(miss.length){toast('⚠️ パイロット情報にいません：'+miss.join('、'),5000);return;}
+  var race=TOUR_RACES.find(x=>x.k===tour.cfg.race)||TOUR_RACES[0];
+  var set=race.sec?{rankMode:2,timeLimitSec:race.sec,totalLaps:0}:{rankMode:0,totalLaps:race.laps};
+  set.assignMode=0;   // the heat's pilots stay on their channels
+  try{
+    var r1=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(set)});
+    if(!r1.ok)throw 0;
+  }catch(e){toast('⚠️ レースの設定を変えられませんでした');return;}
+  await postSlots(ns);
+  tour.cur={r:ri,h:hi};
+  if(await saveTour()){switchTab('race');if(typeof assignMode!=='undefined'&&assignMode)toast('ℹ️ チャンネルの自動割り当ては「手動」に切り替えました',4000);}
+}
+async function tourCapture(){
+  if(!tour||!tour.cur||!isAuthed)return;
+  if(raceRunning){toast('⚠️ ストップしてから取り込んでください');return;}
+  var c=tour.cur,r=tour.rounds[c.r],h=r.heats[c.h];
+  var rule=r.kind==='qual'?tour.cfg.rule:'laps';
+  var rows=tSort(tReadHeat(h),rule);
+  var adv=r.kind==='main'?tHeatAdv(h):(r.kind==='final'?0:-1);
+  var msg=rows.map((x,i)=>(i+1)+'位 '+tName(x.id)+'（'+x.laps+'周 '+(x.laps?fmt(x.total):'—')+'）'+(adv>0?(i<adv?' 勝ち上がり':' ライフ−1'):'')).join('\n');
+  if(!confirm('この結果を大会に取り込んで、レースをクリアします。\n\n'+msg))return;
+  tour.undo=JSON.stringify(Object.assign({},tour,{undo:null}));
+  tRecord(c.r,c.h,rows);
+  if(!await saveTour('✓ 結果を取り込みました'))return;
+  await clearAllLaps();
+  renderTour();renderTourBanner();switchTab('tour');
+}
+async function tourUndo(){
+  if(!tour||!tour.undo||!isAuthed)return;
+  if(!confirm('最後に取り込んだ結果を取り消します。よろしいですか？'))return;
+  tour=JSON.parse(tour.undo);tour.undo=null;
+  await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
+}
+async function tourQuit(){
+  if(!confirm('大会を終了して、記録を消します（SD に保存した CSV は残ります）。よろしいですか？'))return;
+  tour=null;await saveTour('大会を終了しました');renderTour();renderTourBanner();
+}
+async function tourSaveSd(){
+  if(!tour||!tour.final)return;
+  var d=new Date(),st=d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);
+  var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+  var csv='﻿順位,パイロット,勝ち,負け,ライフ\n'+tour.final.map((id,i)=>[i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0].join(',')).join('\n')+'\n';
+  csv+='\nラウンド,ヒート,着順,パイロット,周回,トータル_ms,最速_ms\n';
+  tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>(h.res||[]).forEach((x,i)=>{
+    csv+=[tRoundName(r),hi+1,i+1,q(tName(x.id)),x.laps,x.total,x.best].join(',')+'\n';
+  })));
+  try{
+    var r=await fetch('/api/sd/upload?path='+encodeURIComponent('/tour_'+st+'.csv')+'&token='+encodeURIComponent(authToken),{method:'POST',body:new Blob([csv],{type:'text/csv'})});
+    toast(r.ok?'✓ SD に tour_'+st+'.csv を保存しました':r.status===503?'⚠️ SD カードがありません':'⚠️ 保存エラー',4000);
+  }catch(e){toast('⚠️ 接続エラー');}
+}
+
+// ── Screens ──────────────────────────────────────────────────────────────
+function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'決勝':'R'+r.no;}
+function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
+function renderTour(){
+  var el=document.getElementById('tourBody');if(!el)return;
+  if(!tour){el.innerHTML=isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>';if(isAuthed)tDraftShow();return;}
+  el.innerHTML=tour.stage==='done'?tFinalHtml():tProgressHtml();
+}
+function tSteps(){
+  var h='<div class="tr-steps">';
+  tour.rounds.forEach((r,i)=>{var now=i===tour.rounds.length-1&&tour.stage!=='done';h+='<span class="'+(now?'now':'done')+'">'+tRoundName(r)+'</span>';});
+  if(tour.stage!=='done'&&tour.rounds[tour.rounds.length-1].kind!=='final')h+='<span>…</span><span>決勝</span>';
+  return h+'</div>';
+}
+function tCfgText(){var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0];return 'ライフ '+c.lives+'・'+c.size+' 人・上位 '+c.adv+' 人・'+race.t;}
+function tHeatHtml(ri,hi,isNext){
+  var r=tour.rounds[ri],h=r.heats[hi],done=!!h.res,cur=tour.cur&&tour.cur.r===ri&&tour.cur.h===hi;
+  var tag=done?'<span class="tr-tag done">終了</span>':cur?'<span class="tr-tag next">レース画面に設定中</span>':isNext?'<span class="tr-tag next">次</span>':'<span class="tr-tag">待ち</span>';
+  var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
+  var adv=r.kind==='main'?tHeatAdv(h):0;
+  var list=done?h.res.map((x,i)=>'<div class="tr-p"><span class="tr-ch">'+(i+1)+' 位</span><span>'+tDot(x.id)+esc(tName(x.id))+'</span><span class="tr-step">'+x.laps+' 周 '+(x.laps?fmt(x.total):'')+'</span><span>'+(r.kind==='main'?(i<adv?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>').join('')
+    :h.pilots.map((id,i)=>{var p=tPil(id);return '<div class="tr-p"><span class="tr-ch">Ch'+(i+1)+(p.freq?' '+p.freq:'')+'</span><span>'+tDot(id)+esc(p.name)+'</span><span>'+(r.kind!=='qual'?tLife(tour.lives[id],tour.cfg.lives):'')+'</span><span></span></div>';}).join('');
+  return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+'<span style="flex:1"></span>'+btn+'</div>'+list+'</div>';
+}
+function tProgressHtml(){
+  var ri=tour.rounds.length-1,r=tour.rounds[ri],next=r.heats.findIndex(h=>!h.res);
+  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'</b><span class="tr-step">'+tCfgText()+'</span></div>'+tSteps();
+  var alive=r.kind==='qual'?tour.pilots.length:tour.seed.filter(id=>tour.lives[id]>0).length;
+  h+='<div class="tr-step" style="margin-bottom:8px">'+(r.kind==='qual'?'予選 '+r.no+' / '+tour.cfg.quals+'：全員が飛び、'+TOUR_RULES[tour.cfg.rule]+'で順位を決めます。'
+    :r.kind==='final'?'決勝：残り '+alive+' 人。':'ラウンド '+r.no+'：残り '+alive+' 人。ライフが同じ人どうしで組んでいます。')+'</div>';
+  r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
+  if(isAuthed)h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button></div>';
+  h+='</div>';
+  if(tour.stage==='main'){
+    h+='<div class="card"><div class="res-head" style="flex-wrap:wrap"><b>❤ 残りライフ</b><span class="res-muted" style="white-space:normal">負けるたびに 1 減り、0 で敗退</span></div>'
+      +'<div class="res-wrap"><table class="res-table res-nowrap"><tr><th class="l">シード</th><th class="l">パイロット</th><th>ライフ</th><th>勝ち</th><th>負け</th></tr>'
+      +tour.seed.map((id,i)=>'<tr'+(tour.lives[id]?'':' style="opacity:.45"')+'><td class="l">'+(i+1)+'</td><td class="l">'+tDot(id)+esc(tName(id))+'</td><td>'+(tour.lives[id]?tLife(tour.lives[id],tour.cfg.lives):'<span class="tr-out">敗退</span>')+'</td><td>'+tour.wins[id]+'</td><td>'+tour.losses[id]+'</td></tr>').join('')
+      +'</table></div></div>';
+  }
+  var past=tour.rounds.slice(0,ri);
+  if(past.length)h+='<div class="card"><details><summary class="res-head" style="cursor:pointer"><b>これまでの結果</b><span class="res-muted">'+past.length+' ラウンド</span></summary>'
+    +past.map((pr,pi)=>'<div class="tr-step" style="margin:10px 0 4px">'+tRoundName(pr)+'</div>'+pr.heats.map((x,hi)=>tHeatHtml(pi,hi,false)).join('')).join('')+'</details></div>';
+  return h;
+}
+function tFinalHtml(){
+  var medal=['#e3b341','#c0c8d2','#d08a4c'];
+  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b><span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tSteps()
+    +'<div class="res-wrap"><table class="res-table res-nowrap"><tr><th class="l">順位</th><th class="l">パイロット</th><th>勝ち</th><th>負け</th></tr>'
+    +tour.final.map((id,i)=>'<tr><td class="l" style="font-weight:800;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td><td class="l">'+tDot(id)+esc(tName(id))+'</td><td>'+(tour.wins[id]||0)+'</td><td>'+(tour.losses[id]||0)+'</td></tr>').join('')
+    +'</table></div>';
+  if(isAuthed)h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 SD に保存</button><button class="btn-secondary" onclick="tourQuit()">新しい大会</button></div>';
+  return h+'</div>';
+}
+
+// The create form.
+function tSel(id,opts,val){return '<select id="'+id+'" onchange="tDraftRead()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">'+opts.map(o=>'<option value="'+o[0]+'"'+(String(o[0])===String(val)?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';}
+function tRow(l,c){return '<div class="config-row" style="gap:8px"><label style="width:110px">'+l+'</label>'+c+'</div>';}
+function tCreateHtml(){
+  if(!tourDraft)tourDraft={name:'',pick:rosterData.map(r=>r.id),lives:2,size:4,adv:2,quals:1,rule:'laps',race:'l3'};
+  var d=tourDraft;
+  return '<div class="global-config-card"><h3 class="global-title">🏆 大会を作る</h3>'
+    +tRow('大会名','<input type="text" id="tdName" maxlength="40" value="'+esc(d.name)+'" placeholder="例：12月 定例会" oninput="tDraftRead()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">')
+    +'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">参加パイロット</label><div style="flex:1"><div class="tr-chips" id="tdPilots"></div>'
+    +'<div class="tr-step" style="margin-top:6px"><span id="tdCount"></span>　<a href="#" onclick="tDraftAll(true);return false" style="color:var(--accent)">全員</a>・<a href="#" onclick="tDraftAll(false);return false" style="color:var(--accent)">解除</a></div></div></div>'
+    +tRow('ライフ',tSel('tdLives',[[1,'1（シングル：1 回負けで敗退）'],[2,'2（ダブル：2 回負けで敗退）'],[3,'3（トリプル：3 回負けで敗退）']],d.lives))
+    +tRow('1 ヒートの人数',tSel('tdSize',[2,3,4,5,6,7,8].map(n=>[n,n+' 人']),d.size))
+    +tRow('勝ち上がり','<span id="tdAdvBox" style="flex:1;display:flex"></span>')
+    +tRow('予選',tSel('tdQuals',[[0,'なし（登録の順でシード）'],[1,'1 回'],[2,'2 回'],[3,'3 回']],d.quals))
+    +tRow('予選の順位',tSel('tdRule',Object.keys(TOUR_RULES).map(k=>[k,TOUR_RULES[k]]),d.rule))
+    +tRow('1 ヒート',tSel('tdRace',TOUR_RACES.map(x=>[x.k,x.t]),d.race))
+    +'<div class="tr-est" id="tdEst"></div>'
+    +'<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn-success" onclick="tourCreate()">大会を始める</button></div></div>';
+}
+function tDraftShow(){
+  var d=tourDraft,box=document.getElementById('tdPilots');if(!box)return;
+  d.pick=d.pick.filter(id=>rosterById[id]);
+  box.innerHTML=rosterData.map((r,i)=>'<label class="tr-chip'+(d.pick.indexOf(r.id)>=0?' on':'')+'"><input type="checkbox" data-id="'+r.id+'"'+(d.pick.indexOf(r.id)>=0?' checked':'')+' onchange="tDraftRead()"><span class="res-dot" style="background:'+PCOLORS[i%PCOLORS.length]+'"></span>'+esc(r.name)+'</label>').join('');
+  var maxAdv=Math.max(1,Math.floor(d.size/2));if(d.adv>maxAdv)d.adv=maxAdv;
+  document.getElementById('tdAdvBox').innerHTML=tSel('tdAdv',Array.from({length:maxAdv},(_,i)=>[i+1,'上位 '+(i+1)+' 人']),d.adv);
+  document.getElementById('tdCount').textContent=d.pick.length+' 人を選択中';
+  var n=d.pick.length,e=document.getElementById('tdEst');
+  if(n<2){e.textContent='2 人以上選んでください。';return;}
+  var est=tEstimate({lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},n),race=TOUR_RACES.find(x=>x.k===d.race);
+  var per=race.sec?race.sec/60+2:3,tot=est.q+est.m;
+  e.innerHTML='見込み：'+(est.q?'予選 '+est.q+' ヒート ＋ ':'')+'本戦 約 '+est.m+' ヒート ＝ <b style="color:var(--tx)">約 '+tot+' ヒート</b>（1 ヒート '+per+' 分なら 約 '+Math.round(tot*per)+' 分）<br>同じ周波数のパイロットは、なるべく別のヒートにします。';
+}
+function tDraftRead(){
+  var d=tourDraft,v=id=>document.getElementById(id);
+  d.name=v('tdName').value;
+  d.pick=[...document.querySelectorAll('#tdPilots input[data-id]')].filter(x=>x.checked).map(x=>+x.dataset.id);
+  d.lives=+v('tdLives').value;d.size=+v('tdSize').value;d.adv=+(v('tdAdv')?v('tdAdv').value:d.adv);d.quals=+v('tdQuals').value;d.rule=v('tdRule').value;d.race=v('tdRace').value;
+  tDraftShow();
+}
+function tDraftAll(on){tourDraft.pick=on?rosterData.map(r=>r.id):[];tDraftShow();}
+async function tourCreate(){
+  var d=tourDraft;
+  if(d.pick.length<2){toast('⚠️ 2 人以上選んでください');return;}
+  var t={v:1,name:(d.name||'').trim()||'大会',created:Date.now(),cfg:{lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
+    pilots:[],pil:{},rounds:[],stage:'qual',cur:null};
+  // pilots keep their roster order; ids are their place in the tournament
+  rosterData.filter(r=>d.pick.indexOf(r.id)>=0).forEach((r,i)=>{t.pilots.push(i);t.pil[i]={name:r.name,freq:r.freq||0,ri:r.id};});
+  tour=t;
+  if(t.cfg.quals>0)t.rounds.push(tQualRound(0));
+  else{t.seed=t.pilots.slice();tStartMain();}
+  if(await saveTour('🏆 大会を始めました')){tourDraft=null;renderTour();renderTourBanner();}
+}
+
+// ── The race tab's banner while a heat is set ────────────────────────────
+function renderTourBanner(){
+  var el=document.getElementById('tourBanner');if(!el)return;
+  if(!tour||!tour.cur||tour.stage==='done'){el.style.display='none';return;}
+  var c=tour.cur,r=tour.rounds[c.r],h=r.heats[c.h];
+  var adv=r.kind==='main'?tHeatAdv(h):0,race=TOUR_RACES.find(x=>x.k===tour.cfg.race)||TOUR_RACES[0];
+  el.style.display='flex';
+  el.innerHTML='<span>🏆</span><b>'+tHeatName(c.r,c.h)+'</b><span class="tr-step">'+(r.kind==='main'?'上位 '+adv+' 人が勝ち上がり・':r.kind==='qual'?TOUR_RULES[tour.cfg.rule]+'で順位・':'')+race.t+'</span><span style="flex:1"></span>'
+    +(isAuthed?'<button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tourCapture()">結果を取り込む</button>':'')
+    +'<button class="btn-secondary" style="font-size:12px;padding:5px 10px" onclick="switchTab(\'tour\')">大会に戻る</button>';
+}

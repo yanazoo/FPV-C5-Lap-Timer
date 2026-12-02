@@ -25,10 +25,10 @@ namespace {
 using JsonHandler = std::function<void(AsyncWebServerRequest*, JsonDocument&)>;
 
 // POST with a JSON body. The body can arrive in several chunks.
-void onJson(const char* path, JsonHandler h) {
+void onJson(const char* path, JsonHandler h, size_t maxBody = 4096) {
     server.on(AsyncURIMatcher::exact(path), HTTP_POST, [](AsyncWebServerRequest*) {}, nullptr,
-        [h](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-            if (total > 4096) { if (index == 0) req->send(413); return; }
+        [h, maxBody](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+            if (total > maxBody) { if (index == 0) req->send(413); return; }
             // malloc, not new: the server free()s _tempObject if the request is aborted.
             if (index == 0) req->_tempObject = malloc(total + 1);
             char* body = reinterpret_cast<char*>(req->_tempObject);
@@ -412,14 +412,18 @@ bool sdSecretFile(const String& path) {
 
 // A connection QR image the browser drew: /qr_<a-z0-9_->.png only.
 bool qrImagePath(const String& path) {
-    if (!path.startsWith("/qr_") || !path.endsWith(".png") || path.length() > 40) return false;
-    for (size_t i = 4; i < path.length() - 4; i++) {
+    // The connection QR image, or a tournament's results (tour_*.csv).
+    bool qr = path.startsWith("/qr_") && path.endsWith(".png");
+    bool tour = path.startsWith("/tour_") && path.endsWith(".csv");
+    if ((!qr && !tour) || path.length() > 40) return false;
+    for (size_t i = qr ? 4 : 6; i < path.length() - 4; i++) {
         char ch = path[i];
         if (!(isalnum((unsigned char)ch) || ch == '_' || ch == '-')) return false;
     }
     return true;
 }
 const size_t kQrImageMax = 300 * 1024;
+const char* const kTourFile = "/tour.json";   // the tournament (LittleFS)
 const char* const kQrUploadTmp = "/qr_upload_tmp.png";   // until the last piece is in
 struct QrUpload {
     size_t total, got;
@@ -1131,6 +1135,31 @@ void registerHttpRoutes() {
         notifyToJson(r.as<JsonObject>());
         sendJson(req, r);
     });
+
+    // The tournament (the web UI runs it; the timer only keeps it, in
+    // LittleFS, so every browser sees the same one and it survives a
+    // restart). Saving: admin only (token), and every browser reloads it.
+    server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        if (!LittleFS.exists(kTourFile)) { req->send(200, "application/json", "{}"); return; }
+        req->send(LittleFS, kTourFile, "application/json");
+    });
+    onJson("/api/tour", [](AsyncWebServerRequest* req, JsonDocument& d) {
+        if (!wsTokenValid(String(d["token"] | ""))) {
+            req->send(403, "application/json", R"({"ok":false,"reason":"login"})");
+            return;
+        }
+        JsonVariantConst t = d["tour"];
+        if (t.isNull() || (t.is<JsonObjectConst>() && t.as<JsonObjectConst>().size() == 0)) {
+            LittleFS.remove(kTourFile);   // no tournament
+        } else {
+            File f = LittleFS.open(kTourFile, "w");
+            if (!f) { req->send(500, "application/json", R"({"ok":false,"reason":"fs"})"); return; }
+            serializeJson(t, f);
+            f.close();
+        }
+        ok(req);
+        wsText(R"({"type":"tour_changed"})");
+    }, 24 * 1024);
 
     // Reload every open page (admins and viewers). Admin only (token).
     onJson("/api/reload-all", [](AsyncWebServerRequest* req, JsonDocument& d) {

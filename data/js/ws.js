@@ -82,6 +82,7 @@ function reconcileRace(r){
 }
 
 function onMsg(d){
+  if(d.type==='tour_changed'){if(typeof loadTour==='function')loadTour();return;}
   if(d.type==='reload'){
     // An admin asked every page to reload: spread over a second or so, so
     // the timer isn't asked for every page at once.
@@ -288,6 +289,7 @@ async function loadRoster(tries){
     if(editingRosterId===null)renderRoster();
     applyActiveToSlots();
     if(tries){buildRaceCards();buildCalibCards();}   // a late roster: show it
+    if(typeof loadTour==='function'&&!window.tourAsked){window.tourAsked=true;loadTour();}   // the race tab's banner
   }catch(e){
     tries=tries||0;
     if(tries<3)setTimeout(()=>loadRoster(tries+1),1500*(tries+1));

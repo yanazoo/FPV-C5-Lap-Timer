@@ -33,7 +33,7 @@ function dupFreqSlots(){
 function renderRoster(){
   var filter=(document.getElementById('searchInput').value||'').toLowerCase().trim();
   var list=document.getElementById('rosterList');
-  document.getElementById('rosterCountBadge').textContent='('+rosterData.length+'/20)';
+  document.getElementById('rosterCountBadge').textContent='('+rosterData.length+'/40)';
 
   var filtered=rosterData.filter(function(r){
     if(!filter)return true;

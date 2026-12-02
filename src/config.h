@@ -31,7 +31,7 @@
 #define SD_MAX_RACE_FILES 20   // rotate mode keeps at most this many race_*.csv
 
 // ── Pilots and timing ──────────────────────────────────────────────────────
-#define MAX_REGISTERED  20
+#define MAX_REGISTERED  40   // pilots registered (NVS: about 9 entries each)
 #define MAX_ACTIVE       8
 // Thresholds on the C5's 0..1023 scale (16 counts per dB), for the default
 // gain 15. Calibrate per venue in the Calib tab.
