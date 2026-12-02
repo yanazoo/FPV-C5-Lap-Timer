@@ -273,8 +273,8 @@ function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'�
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
 function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
-  if(!tour){el.innerHTML=isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>';if(isAuthed)tDraftShow();return;}
-  el.innerHTML=tour.stage==='done'?tFinalHtml():tProgressHtml();
+  if(!tour){el.innerHTML=(isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed)tDraftShow();return;}
+  el.innerHTML=(tour.stage==='done'?tFinalHtml():tProgressHtml())+tGuideHtml();
 }
 function tSteps(){
   var h='<div class="tr-steps">';
@@ -287,6 +287,7 @@ function tHeatHtml(ri,hi,isNext){
   var r=tour.rounds[ri],h=r.heats[hi],done=!!h.res,cur=tour.cur&&tour.cur.r===ri&&tour.cur.h===hi;
   var tag=done?'<span class="tr-tag done">終了</span>':cur?'<span class="tr-tag next">レース画面に設定中</span>':isNext?'<span class="tr-tag next">次</span>':'<span class="tr-tag">待ち</span>';
   var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
+  if(!done)btn='<button class="btn-secondary" style="font-size:12px;padding:5px 8px" title="このヒートのパイロットを読み上げて呼びます" onclick="tourCall('+ri+','+hi+')">📢 呼び出し</button>'+btn;
   var adv=r.kind==='main'?tHeatAdv(h):0;
   var list=done?h.res.map((x,i)=>'<div class="tr-p"><span class="tr-ch">'+(i+1)+' 位</span><span>'+tDot(x.id)+esc(tName(x.id))+'</span><span class="tr-step">'+x.laps+' 周 '+(x.laps?fmt(x.total):'')+'</span><span>'+(r.kind==='main'?(i<adv?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>').join('')
     :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+tLife(r.kind==='qual'?tStartLives(id):tour.lives[id],tour.cfg.lives)+'</span><span></span></div>';}).join('');
@@ -452,8 +453,72 @@ function renderTourBanner(){
   var adv=r.kind==='main'?tHeatAdv(h):0,race=TOUR_RACES.find(x=>x.k===tour.cfg.race)||TOUR_RACES[0];
   el.style.display='flex';
   el.innerHTML='<span>🏆</span><b>'+tHeatName(c.r,c.h)+'</b><span class="tr-step">'+(r.kind==='main'?'上位 '+adv+' 人が勝ち上がり・':r.kind==='qual'?TOUR_RULES[tour.cfg.rule]+'で順位・':'')+race.t+'</span><span style="flex:1"></span>'
+    +'<button class="btn-secondary" style="font-size:12px;padding:5px 8px" onclick="tourCall('+c.r+','+c.h+')">📢 呼び出し</button>'
+    +'<button class="btn-secondary" style="font-size:12px;padding:5px 8px" onclick="tourCallNext()">📢 次の準備</button>'
     +(isAuthed?'<button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tourCapture()">結果を取り込む</button>':'')
     +'<button class="btn-secondary" style="font-size:12px;padding:5px 10px" onclick="switchTab(\'tour\')">大会に戻る</button>';
+}
+
+// ── Calling pilots (read out on this device, by a button) ──────────────
+var T_KANA={R:'アール',F:'エフ',A:'エー',B:'ビー',E:'イー',L:'エル'};
+function tChanSay(f){if(!f)return '';for(var b in BANDS){var i=BANDS[b].f.indexOf(f);if(i>=0)return T_KANA[b]+(i+1);}return f+'メガヘルツ';}
+function tSayName(id){var ri=tRoster(id),r=ri>=0?rosterById[ri]:null;return r?getSpokenName(r):tName(id);}
+function tHeatSay(ri,hi){return tHeatName(ri,hi).replace(/・/g,'、').replace(/ /g,'');}
+// The lines said: one utterance each, so there is a pause between pilots.
+function tCallLines(ri,hi){
+  var r=tour.rounds[ri],h=r.heats[hi],L=[tHeatSay(ri,hi)+'の呼び出しです。'];
+  h.pilots.forEach(id=>L.push(tChanSay(tFreq(id))+'、'+tSayName(id)+'さん。'));
+  if(r.kind==='main')L.push('上位'+tHeatAdv(h)+'人が勝ち上がりです。');
+  L.push('準備をお願いします。');
+  return L;
+}
+function tNextHeat(){
+  var c=tour.cur;if(!c)return -1;
+  return tour.rounds[c.r].heats.findIndex((x,i)=>i!==c.h&&!x.res);
+}
+function tNextLines(){
+  var c=tour.cur,hi=tNextHeat();if(hi<0)return null;
+  var h=tour.rounds[c.r].heats[hi];
+  return ['次は、'+tHeatSay(c.r,hi)+'です。',h.pilots.map(id=>tSayName(id)+'さん').join('、')+'。','準備をお願いします。機体の電源は、前のヒートが終わってから入れてください。'];
+}
+// Said even with lap calls off (a button was pressed for it); what was
+// being said is cut off.
+function tSay(lines){
+  if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
+  var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
+  speechQ=lines.slice();speechCur=null;speechBusy=false;
+  if(!busy){nextSpeech();return;}
+  try{speechSynthesis.cancel();}catch(e){}
+  speechBusy=true;setTimeout(()=>{speechBusy=false;nextSpeech();},IS_IOS?80:60);
+}
+function tourCall(ri,hi){if(!tour)return;var L=tCallLines(ri,hi);tSay(L);toast('📢 '+L.join(' '),5000);}
+function tourCallNext(){
+  if(!tour||!tour.cur)return;
+  var L=tNextLines();
+  if(!L){toast('ℹ️ このラウンドは、このヒートで最後です');return;}
+  tSay(L);toast('📢 '+L.join(' '),5000);
+}
+
+// ── How to run it (a short guide under the tournament) ─────────────────
+function tGuideHtml(){
+  var li=a=>'<ol style="margin:6px 0 0 18px;padding:0;line-height:1.7">'+a.map(x=>'<li>'+x+'</li>').join('')+'</ol>';
+  return '<div class="card"><details><summary class="res-head" style="cursor:pointer"><b>📋 運営ガイド</b><span class="res-muted">大会の進め方とルール</span></summary>'
+    +'<div class="tr-step" style="margin-top:8px"><b style="color:var(--tx)">進め方</b>'+li([
+      '大会を作る：参加者・ライフ・1 ヒートの人数を選んで「大会を始める」。',
+      '次のヒートの「📢 呼び出し」でパイロットを呼び、「▶ このヒートを開始」でレース画面に設定。',
+      'レース画面の「📢 次の準備」で、次のヒートの人に準備してもらう。',
+      'スタート → 全員ゴールしたらストップ →「結果を取り込む」。',
+      '全部のヒートが終わると、次のラウンドが自動で組まれます。最後に「💾 SD に保存」。'])
+    +'<b style="color:var(--tx);display:block;margin-top:8px">ルール</b>'+li([
+      'ヒートで上位に入れないとライフ −1、0 で敗退（ハンデの人は少ないライフから）。',
+      '順位は 周回数 → トータルタイム → ベストラップ の順で決めます。',
+      'ライフが同じ人どうしでヒートを組みます。残りが 1 ヒート分になったら決勝。'])
+    +'<b style="color:var(--tx);display:block;margin-top:8px">困ったとき</b>'+li([
+      '取り込みを間違えた：「↩ 取り消す」で 1 回分戻せます。',
+      '組み合わせを変えたい：まだ飛んでいないヒートの 2 人を順にタップで入れ替え。',
+      '同じ周波数の人がいる：「⚠ 同じ周波数 ▶ 変える」で空いているチャネルへ。',
+      '混信を防ぐため、機体の電源は前のヒートが終わってから入れてもらう。'])
+    +'</div></details></div>';
 }
 
 // ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "SD に保存") ──
