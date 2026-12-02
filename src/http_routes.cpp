@@ -1180,7 +1180,11 @@ void registerHttpRoutes() {
             if (u->got != u->total) { LittleFS.remove(kTourTmp); req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
             bool done;
             if (u->total <= 2) done = (LittleFS.remove(kTourTmp), !LittleFS.exists(kTourFile) || LittleFS.remove(kTourFile));   // "{}": no tournament
-            else done = LittleFS.rename(kTourTmp, kTourFile);
+            else {
+                done = LittleFS.rename(kTourTmp, kTourFile);
+                // A file system that won't rename over an existing file.
+                if (!done && LittleFS.exists(kTourFile)) done = LittleFS.remove(kTourFile) && LittleFS.rename(kTourTmp, kTourFile);
+            }
             if (!done) { req->send(500, "application/json", R"({"ok":false,"reason":"fs"})"); return; }
             ok(req);
             wsText(R"({"type":"tour_changed"})");
