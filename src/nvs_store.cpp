@@ -245,11 +245,6 @@ static void seedDefaultPilots() {
 }
 
 void loadAll() {
-    // The certificate an earlier build kept for its https:// redirect: gone
-    // with that feature, free its NVS space.
-    prefs.begin("tls", false);
-    if (prefs.isKey("crt")) prefs.clear();
-    prefs.end();
     prefs.begin("pilots", true);
     // No roster in records (a new or erased timer, or one saved by v2.4.x or
     // before): start with the default pilots below (the old keys go); the

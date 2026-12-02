@@ -404,6 +404,7 @@ OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps 
 
 NOTIFY = {"buzzer": True, "led": True, "evBuz": 63, "evLed": 63, "vbatOn": True, "vbatRatio": 2.0, "vbatAlarm": 3.5}
 TOUR = {}   # the tournament the web UI keeps on the timer
+EDGES = {}  # per slot: gate enter / exit counters (rssi_all "en" / "ex")
 SYS = {"crashes": 1}   # 0 after "clear" on the settings tab
 FW = {"state": "idle", "latest": "", "phase": 0, "pct": 0, "error": "", "uploads": []}
 
@@ -1107,7 +1108,12 @@ if __name__ == "__main__":
                 v = 120 + int(15 * ((n * 7 + s * 13) % 10) / 10)
                 if phase < 0.8:
                     v += int(420 * (1 - abs(phase - 0.4) / 0.4))
-                p.append({"pilot": s, "rssi": v, "crossing": v > 350, "signal": True})
+                cr = v > 350
+                c = EDGES.setdefault(s, {"cr": False, "en": 0, "ex": 0})
+                if cr != c["cr"]:   # the gate tones follow these counters (as src/race.cpp)
+                    c["en" if cr else "ex"] = (c["en" if cr else "ex"] + 1) & 0xFFFF
+                    c["cr"] = cr
+                p.append({"pilot": s, "rssi": v, "crossing": cr, "signal": True, "en": c["en"], "ex": c["ex"]})
             loud = time.monotonic() < MIC_LOUD["until"]
             lvl = MIC_LOUD["lvl"] if loud else 36 + (n * 7) % 9
             msg = {"type": "rssi_all", "ts": now_ms(), "p": p}

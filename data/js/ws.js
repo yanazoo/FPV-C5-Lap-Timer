@@ -179,7 +179,6 @@ function onMsg(d){
   if(d.type==='rssi'){
     var s=d.pilot;if(s<0||s>=N)return;
     var p=slots[s];
-    var prevCrossing=p.crossing;
     p.rssiSignal=d.signal!==false;
     p.rssi=p.rssiSignal?(d.rssi!==undefined?d.rssi:p.rssi):0;
     p.crossing=p.rssiSignal&&(d.crossing!==undefined?d.crossing:p.crossing);
@@ -198,9 +197,6 @@ function onMsg(d){
         // Both in one sample: a short pass. Let the enter tone be heard first.
         if(newExit){if(newEnter)setTimeout(()=>sfx.exit(s),120);else sfx.exit(s);}
       }
-    }else if(tonesOn){   // older firmware: only the flag
-      if(!prevCrossing&&p.crossing){ensureAudio();sfx.enter(s);}
-      if(prevCrossing&&!p.crossing){ensureAudio();sfx.exit(s);}
     }
     // Per-tab DOM work: only touch the widgets of the visible tab. The hot
     // RSSI path (up to 80 msgs/s with 8 slots) skips everything off-screen.
