@@ -377,7 +377,7 @@ function tRow(l,c){return '<div class="config-row" style="gap:8px"><label style=
 // (today, this browser's clock).
 function tToday(){var d=new Date();return d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2);}
 function tCreateHtml(){
-  if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,hcap:0,hpick:[],pair:'rand',size:4,adv:2,quals:1,rule:'laps',race:'l3'};
+  if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,hcap:0,hpick:[],pair:'rand',size:4,adv:2,quals:0,rule:'laps',race:'l3'};
   var d=tourDraft;
   return '<div class="global-config-card"><h3 class="global-title">🏆 大会を作る</h3>'
     +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"><span class="res-muted" style="white-space:nowrap">'+tToday()+'</span>')
