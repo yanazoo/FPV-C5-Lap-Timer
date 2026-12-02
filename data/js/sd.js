@@ -12,6 +12,7 @@ async function refreshSdFiles(){
     renderSdFileList();
     resPrune();
     renderResList();
+    if(typeof renderTourFiles==='function')renderTourFiles();
   }catch(e){toast('⚠️ ファイル一覧の取得に失敗しました');}
 }
 
@@ -35,6 +36,7 @@ async function deleteSdFile(path){
       var name=path.replace(/^\//,'');
       sdFileList=sdFileList.filter(function(f){return f.name!==name;});
       renderSdFileList();
+      if(typeof renderTourFiles==='function'){if(tourPastSel===name)closeTourFile();else renderTourFiles();}
     }else toast('削除失敗: '+path);
   }catch(e){toast('⚠️ 接続エラー');}
 }

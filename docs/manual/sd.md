@@ -20,6 +20,8 @@
 |---|---|
 | <img src="../images/sd-pilots-confirm.png" alt="読み込み前の確認" width="300"> | <img src="../images/sd-pilots.png" alt="パイロット別の成績" width="300"> |
 
+- **🏆 大会結果**：大会タブの「💾 SD に保存」で保存した大会（`tour_*.csv`）の一覧です。タップすると大会名・設定・最終順位と、ラウンドごとのヒートの結果を表示します。
+
 SD カードの使い方（保存の方式・フォーマット）は「[microSD（任意）](#microsd任意)」を参照してください。
 
 ---

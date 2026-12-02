@@ -233,14 +233,18 @@ async function tourSaveSd(){
   if(!tour||!tour.final)return;
   var d=new Date(),st=d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);
   var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
-  var csv='﻿順位,パイロット,勝ち,負け,ライフ\n'+tour.final.map((id,i)=>[i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0].join(',')).join('\n')+'\n';
+  var csv='﻿大会,'+q(tour.name)+'\n設定,'+q(tCfgText()+'・予選 '+(tour.cfg.quals?tour.cfg.quals+' 回（'+TOUR_RULES[tour.cfg.rule]+'）':'なし'))+'\n\n'
+    +'順位,パイロット,勝ち,負け,ライフ\n'+tour.final.map((id,i)=>[i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0].join(',')).join('\n')+'\n';
   csv+='\nラウンド,ヒート,着順,パイロット,周回,トータル_ms,最速_ms\n';
   tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>(h.res||[]).forEach((x,i)=>{
     csv+=[tRoundName(r),hi+1,i+1,q(tName(x.id)),x.laps,x.total,x.best].join(',')+'\n';
   })));
   try{
     var r=await fetch('/api/sd/upload?path='+encodeURIComponent('/tour_'+st+'.csv')+'&token='+encodeURIComponent(authToken),{method:'POST',body:new Blob([csv],{type:'text/csv'})});
-    toast(r.ok?'✓ SD に tour_'+st+'.csv を保存しました':r.status===503?'⚠️ SD カードがありません':'⚠️ 保存エラー',4000);
+    toast(r.ok?'✓ SD に tour_'+st+'.csv を保存しました（SD タブの「大会結果」で見られます）':r.status===503?'⚠️ SD カードがありません':'⚠️ 保存エラー',4000);
+    if(r.ok&&typeof sdFileList!=='undefined'&&sdFileList&&!sdFileList.some(f=>f.name==='tour_'+st+'.csv')){
+      sdFileList.push({name:'tour_'+st+'.csv',size:csv.length});delete tourPast['tour_'+st+'.csv'];renderTourFiles();
+    }
   }catch(e){toast('⚠️ 接続エラー');}
 }
 
@@ -365,3 +369,97 @@ function renderTourBanner(){
     +(isAuthed?'<button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tourCapture()">結果を取り込む</button>':'')
     +'<button class="btn-secondary" style="font-size:12px;padding:5px 10px" onclick="switchTab(\'tour\')">大会に戻る</button>';
 }
+
+// ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "SD に保存") ──
+var TOUR_FILE=/^tour_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\.csv$/;
+var tourPast={};          // file name -> parsed
+var tourPastSel=null;     // the one shown
+var tourPastBusy=false;
+function tCsvRows(text){
+  text=text.replace(/^﻿/,'');
+  var rows=[],row=[],f='',q=false;
+  for(var i=0;i<text.length;i++){
+    var c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;continue;}
+    if(c==='"'){q=true;continue;}
+    if(c===','){row.push(f);f='';continue;}
+    if(c==='\r')continue;
+    if(c==='\n'){row.push(f);rows.push(row.length===1&&row[0]===''?[]:row);row=[];f='';continue;}
+    f+=c;
+  }
+  if(f!==''||row.length){row.push(f);rows.push(row);}
+  return rows;
+}
+function tParseCsv(text,name){
+  var t={name:'',cfg:'',standings:[],rounds:[]},sec=null,byRound={};
+  tCsvRows(text).forEach(r=>{
+    if(!r.length){sec=null;return;}
+    if(r[0]==='大会'){t.name=r[1]||'';return;}
+    if(r[0]==='設定'){t.cfg=r[1]||'';return;}
+    if(r[0]==='順位'){sec='st';return;}
+    if(r[0]==='ラウンド'){sec='h';return;}
+    if(sec==='st')t.standings.push({name:r[1]||'',wins:+r[2]||0,losses:+r[3]||0});
+    else if(sec==='h'){
+      var rd=byRound[r[0]];if(!rd){rd=byRound[r[0]]={name:r[0],heats:[]};t.rounds.push(rd);}
+      var hi=(+r[1]||1)-1;(rd.heats[hi]=rd.heats[hi]||[]).push({name:r[3]||'',laps:+r[4]||0,total:+r[5]||0,best:+r[6]||0});
+    }
+  });
+  var m=TOUR_FILE.exec(name);t.when=m?m[1]+'/'+m[2]+'/'+m[3]+' '+m[4]+':'+m[5]:'';
+  t.heatCount=t.rounds.reduce((a,rd)=>a+rd.heats.filter(Boolean).length,0);
+  return t;
+}
+function tourFiles(){
+  return (typeof sdFileList!=='undefined'&&sdFileList?sdFileList:[]).filter(f=>TOUR_FILE.test(f.name)).sort((a,b)=>a.name<b.name?1:a.name>b.name?-1:0);
+}
+async function tourPastFetch(name){
+  var r=await fetch('/api/sd/file?path='+encodeURIComponent('/'+name));
+  if(!r.ok)throw new Error('read');
+  return tourPast[name]=tParseCsv(await r.text(),name);
+}
+function renderTourFiles(){
+  var el=document.getElementById('tourFilesList');if(!el)return;
+  var files=tourFiles(),cnt=document.getElementById('tourFilesCount');
+  if(cnt)cnt.textContent=files.length?files.length+' 件':'';
+  if(!files.length){el.innerHTML='<p class="res-muted">保存された大会はありません（大会タブの最終順位で「💾 SD に保存」）</p>';return;}
+  var missing=[];
+  el.innerHTML=files.map(f=>{
+    var t=tourPast[f.name];if(!t)missing.push(f.name);
+    var w=TOUR_FILE.exec(f.name);
+    return '<div class="res-item'+(f.name===tourPastSel?' on':'')+'" onclick="openTourFile(\''+f.name+'\')"><div class="no">🏆</div><div class="mid">'
+      +'<div class="t">'+w[1]+'/'+w[2]+'/'+w[3]+' '+w[4]+':'+w[5]+(t&&t.standings[0]?'　🥇 '+esc(t.standings[0].name):'')+'</div><div>'
+      +(t?(t.name?'<span class="res-chip">'+esc(t.name)+'</span>':'')+'<span class="res-chip">'+t.standings.length+'人</span><span class="res-chip">'+t.heatCount+' ヒート</span>'
+        :'<span class="res-muted">'+(raceRunning?'レース中は読み込みません':'読み込み中…')+'</span>')
+      +'</div></div><div class="res-muted">›</div></div>';
+  }).join('');
+  if(missing.length&&!raceRunning&&!tourPastBusy){
+    tourPastBusy=true;
+    (async()=>{try{for(var n of missing){if(raceRunning)break;try{await tourPastFetch(n);}catch(e){}}}finally{tourPastBusy=false;}renderTourFiles();})();
+  }
+}
+async function openTourFile(name){
+  var box=document.getElementById('tourFileDetail');if(!box)return;
+  if(raceRunning&&!tourPast[name]){toast('レース中は読み込めません');return;}
+  tourPastSel=name;renderTourFiles();box.style.display='';
+  if(!tourPast[name]){
+    box.innerHTML='<p class="res-muted">読み込み中…</p>';
+    try{await tourPastFetch(name);}catch(e){box.innerHTML='<p class="res-muted">⚠ 読み込めませんでした</p>';return;}
+  }
+  var t=tourPast[name],medal=['#e3b341','#c0c8d2','#d08a4c'];
+  var h='<div class="res-head"><b>🏆 '+esc(t.name||'大会')+'　'+esc(t.when)+'</b><span style="flex:1"></span>'
+    +'<button class="btn-secondary res-btn" onclick="downloadSdFile(\'/'+name+'\')">⬇ CSV</button>'
+    +'<button class="btn-secondary res-btn" onclick="closeTourFile()">✕</button></div>'
+    +(t.cfg?'<div class="res-muted">'+esc(t.cfg)+'</div>':'')
+    +'<div class="res-head" style="margin:12px 0 6px"><b>最終順位</b><span class="res-muted">'+t.standings.length+' 人・'+t.heatCount+' ヒート</span></div>'
+    +'<div class="res-wrap"><table class="res-table res-nowrap"><tr><th class="l">順位</th><th class="l">パイロット</th><th>勝ち</th><th>負け</th></tr>'
+    +t.standings.map((p,i)=>'<tr><td class="l" style="font-weight:800;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td><td class="l">'+esc(p.name)+'</td><td>'+p.wins+'</td><td>'+p.losses+'</td></tr>').join('')
+    +'</table></div>';
+  if(t.rounds.length){
+    h+='<details style="margin-top:12px"><summary class="res-head" style="cursor:pointer"><b>ヒートの結果</b><span class="res-muted">'+t.rounds.length+' ラウンド</span></summary>'
+      +t.rounds.map(rd=>'<div class="tr-step" style="margin:10px 0 4px">'+esc(rd.name.replace(/^R(\d+)$/,'ラウンド $1'))+'</div>'+rd.heats.map((hh,hi)=>!hh?'':'<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b></div>'
+        +hh.map((x,i)=>'<div class="tr-p"><span class="tr-ch">'+(i+1)+' 位</span><span>'+esc(x.name)+'</span><span class="tr-step">'+x.laps+' 周 '+(x.laps?fmt(x.total):'')+'</span><span class="tr-step">'+(x.best?'最速 '+fmt(x.best):'')+'</span></div>').join('')+'</div>').join('')).join('')
+      +'</details>';
+  }
+  box.innerHTML=h;
+  box.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function closeTourFile(){tourPastSel=null;var b=document.getElementById('tourFileDetail');if(b)b.style.display='none';renderTourFiles();}
