@@ -305,11 +305,14 @@ function tFinalHtml(){
 // The create form.
 function tSel(id,opts,val){return '<select id="'+id+'" onchange="tDraftRead()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">'+opts.map(o=>'<option value="'+o[0]+'"'+(String(o[0])===String(val)?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';}
 function tRow(l,c){return '<div class="config-row" style="gap:8px"><label style="width:110px">'+l+'</label>'+c+'</div>';}
+// The name typed (default "大会") and the date, added on its own: "大会 2026/12/02"
+// (today, this browser's clock).
+function tToday(){var d=new Date();return d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2);}
 function tCreateHtml(){
-  if(!tourDraft)tourDraft={name:'',pick:rosterData.map(r=>r.id),lives:2,size:4,adv:2,quals:1,rule:'laps',race:'l3'};
+  if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,size:4,adv:2,quals:1,rule:'laps',race:'l3'};
   var d=tourDraft;
   return '<div class="global-config-card"><h3 class="global-title">🏆 大会を作る</h3>'
-    +tRow('大会名','<input type="text" id="tdName" maxlength="40" value="'+esc(d.name)+'" placeholder="例：12月 定例会" oninput="tDraftRead()" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">')
+    +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"><span class="res-muted" style="white-space:nowrap">'+tToday()+'</span>')
     +'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">参加パイロット</label><div style="flex:1"><div class="tr-chips" id="tdPilots"></div>'
     +'<div class="tr-step" style="margin-top:6px"><span id="tdCount"></span>　<a href="#" onclick="tDraftAll(true);return false" style="color:var(--accent)">全員</a>・<a href="#" onclick="tDraftAll(false);return false" style="color:var(--accent)">解除</a></div></div></div>'
     +tRow('ライフ',tSel('tdLives',[[1,'1（シングル：1 回負けで敗退）'],[2,'2（ダブル：2 回負けで敗退）'],[3,'3（トリプル：3 回負けで敗退）']],d.lives))
@@ -348,7 +351,7 @@ async function tourCreate(){
   // pilots are found by name in each heat: the same name twice can't be told apart
   var nm=d.pick.map(id=>rosterById[id]&&rosterById[id].name),dup=nm.filter((x,i)=>nm.indexOf(x)!==i);
   if(dup.length){toast('⚠️ 同じ名前のパイロットがいます：'+dup[0]+'（名前を変えてください）',5000);return;}
-  var t={v:1,name:(d.name||'').trim()||'大会',created:Date.now(),cfg:{lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
+  var t={v:1,name:((d.name||'').trim()||'大会')+' '+tToday(),created:Date.now(),cfg:{lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
     pilots:[],pil:{},rounds:[],stage:'qual',cur:null};
   // pilots keep their roster order; ids are their place in the tournament
   rosterData.filter(r=>d.pick.indexOf(r.id)>=0).forEach((r,i)=>{t.pilots.push(i);t.pil[i]={name:r.name,freq:r.freq||0,ri:r.id};});
