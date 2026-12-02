@@ -970,7 +970,7 @@ function postStartDelay(n){
 var fwPoll=null;
 var FW_REASON={login:'ログインし直してください',race:'レース中・ラップが残っている間は更新できません（クリアしてください）',
   busy:'ほかの更新が動いています',offline:'インターネットにつながっていません（クライアントモードでルーターに接続してください）',
-  nocheck:'先に「最新版を確認」を押してください',part:'ファイルの種類が違います',empty:'ファイルが空です',
+  nocheck:'先に「最新版を確認」を押してください',tag:'版の書き方が違います（例：v2.4.0）',part:'ファイルの種類が違います',empty:'ファイルが空です',
   notfirmware:'firmware.bin ではないようです',size:'ファイルが大きすぎます',write:'書き込みに失敗しました',verify:'書き込んだ内容の確認に失敗しました'};
 function fwSay(t,col){var e=document.getElementById('fwStatus');if(e){e.textContent=t;e.style.color=col||'';}}
 async function loadFwInfo(){
@@ -1014,6 +1014,51 @@ async function fwOnline(){
       if(t.state==='failed'){clearInterval(fwPoll);fwSay('⚠ '+t.error,'var(--warn)');return;}
       if(t.state==='done'){clearInterval(fwPoll);fwSay('✓ 書き込みました。再起動しています…（しばらくすると画面が開き直します）','var(--ok)');return;}
       fwSay((t.phase===1?'ファーム':'Web 画面')+'を書き込んでいます… '+t.pct+'%');
+    },1000);
+  }catch(e){fwSay('⚠ '+e,'var(--warn)');}
+}
+// Any release (an older one too, to go back): the list from GitHub (this
+// browser needs the internet; else type the version), written by the timer.
+var FW_MIN=[2,2,1];   // the first release with the online-update files
+function fwVerNum(t){var m=/^v(\d+)\.(\d+)\.(\d+)$/.exec(t||'');return m?[+m[1],+m[2],+m[3]]:null;}
+function fwCmp(a,b){for(var i=0;i<3;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;}
+async function fwPickOpen(){
+  var box=document.getElementById('fwPickBox'),sel=document.getElementById('fwPick'),tag=document.getElementById('fwPickTag');
+  box.style.display='';
+  var s=await loadFwInfo(),cur=s?s.version:'';
+  try{
+    var r=await fetch('https://api.github.com/repos/yanazoo/FPV-C5-Lap-Timer/releases?per_page=60');
+    if(!r.ok)throw 0;
+    var list=(await r.json()).filter(x=>!x.draft&&!x.prerelease&&fwVerNum(x.tag_name)&&fwCmp(fwVerNum(x.tag_name),FW_MIN)>=0)
+      .map(x=>x.tag_name).sort((a,b)=>fwCmp(fwVerNum(b),fwVerNum(a)));
+    if(!list.length)throw 0;
+    sel.innerHTML=list.map((t,i)=>'<option value="'+t+'">'+t+(i===0?'（最新）':'')+(t===cur?'（今の版）':'')+'</option>').join('');
+    var i=list.indexOf(cur);sel.selectedIndex=i>=0&&i+1<list.length?i+1:0;   // the one before this, as a start
+    sel.style.display='';tag.style.display='none';
+  }catch(e){
+    sel.style.display='none';tag.style.display='';
+    fwSay('版の一覧を読めませんでした（このスマホ・PC がインターネットにつながっていないなど）。書き込む版を入力してください（例：v2.4.0）。','var(--warn)');
+  }
+}
+async function fwPickWrite(){
+  var sel=document.getElementById('fwPick'),tag=(sel.style.display==='none'?document.getElementById('fwPickTag').value:sel.value).trim();
+  var v=fwVerNum(tag);
+  if(!v){fwSay('版は v2.4.0 のように入れてください','var(--warn)');return;}
+  if(fwCmp(v,FW_MIN)<0){fwSay('ネットから書き込めるのは v2.2.1 以降です。それより前は Web 書き込みページで書き込んでください','var(--warn)');return;}
+  var s=await loadFwInfo();if(!s)return;
+  var cv=fwVerNum(s.version),older=cv&&fwCmp(v,cv)<0;
+  var msg=tag+' を書き込みます。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。';
+  if(older)msg+='\n\n前の版に戻します。新しい版で足した機能と設定は使えなくなります（設定は残るので、また新しい版にすれば戻ります）。'
+    +(fwCmp(v,[3,0,0])<0?'\nv3.0.0 より前の版では、パイロットは 20 人までになります（21 人目以降は表示されず、パイロットを保存し直すと消えます）。大会の記録も使えません。':'');
+  if(!confirm(msg))return;
+  clearInterval(fwPoll);
+  try{
+    await fwPost('/api/update/online?tag='+encodeURIComponent(tag));
+    fwPoll=setInterval(async function(){
+      var t;try{t=await (await fetch('/api/update')).json();}catch(e){clearInterval(fwPoll);fwSay('再起動しています…（しばらくすると画面が開き直します）');return;}
+      if(t.state==='failed'){clearInterval(fwPoll);fwSay('⚠ '+t.error,'var(--warn)');return;}
+      if(t.state==='done'){clearInterval(fwPoll);fwSay('✓ 書き込みました。再起動しています…（しばらくすると画面が開き直します）','var(--ok)');return;}
+      fwSay(tag+'：'+(t.phase===1?'ファーム':'Web 画面')+'を書き込んでいます… '+t.pct+'%');
     },1000);
   }catch(e){fwSay('⚠ '+e,'var(--warn)');}
 }

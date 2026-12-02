@@ -731,6 +731,10 @@ class Handler(SimpleHTTPRequestHandler):
                 threading.Timer(1.5, lambda: FW.update(state="checked", latest=os.environ.get("MOCK_FW_LATEST", "v2.2.1"))).start()
                 return self.reply({"ok": True})
             if p == "/api/update/online":
+                if "tag" in q:   # a chosen release (an older one too)
+                    if not re.fullmatch(r"v\d+\.\d+\.\d+", q["tag"][0]):
+                        return self.reply({"ok": False, "reason": "tag"}, 400)
+                    FW.update(latest=q["tag"][0])
                 if not FW["latest"]:
                     return self.reply({"ok": False, "reason": "nocheck"}, 409)
                 def run():

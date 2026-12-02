@@ -952,6 +952,14 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button onclick="fwCheck()" class="btn-secondary" id="fwCheckBtn">🔍 最新版を確認</button>
       <button onclick="fwOnline()" class="btn-success" id="fwOnlineBtn" style="display:none">⬇️ ネットから更新</button>
+      <button onclick="fwPickOpen()" class="btn-secondary" id="fwPickBtn">📋 版を選ぶ（前の版に戻す）</button>
+    </div>
+    <div id="fwPickBox" style="display:none;margin-top:8px">
+      <div class="config-row" style="gap:8px"><label style="width:110px">書き込む版</label>
+        <select id="fwPick" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"></select>
+        <input type="text" id="fwPickTag" placeholder="例：v2.4.0" style="display:none;flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"></div>
+      <div style="display:flex;justify-content:flex-end"><button onclick="fwPickWrite()" class="btn-success">⬇️ この版を書き込む</button></div>
+      <p class="section-desc" style="margin:4px 0 0;font-size:11px">ネットから書き込めるのは v2.2.1 以降の版です。</p>
     </div>
     <div style="font-size:13px;font-weight:600;margin:12px 0 4px">ファイルから（リリースの zip の中のファイル）</div>
     <div class="pf-row" style="font-size:12px;gap:6px;flex-wrap:wrap"><span style="min-width:110px">firmware.bin</span><input type="file" id="fwFile" accept=".bin"></div>
