@@ -51,6 +51,10 @@ function tRoster(id){
 function tDot(id){var i=tour.pilots.indexOf(id);return '<span class="res-dot" style="background:'+PCOLORS[(i<0?0:i)%PCOLORS.length]+'"></span>';}
 // Handicap (3 lives only): the pilot starts the main event one life down.
 function tHc(id){return tPil(id).h?' <span class="tr-hc" title="ハンデ：ライフ −1 でスタート">ハンデ</span>':'';}
+// The VTX channel as the pilots set it (R5), or MHz when not in a band.
+function tChan(f){if(!f)return '未設定';for(var b in BANDS){var i=BANDS[b].f.indexOf(f);if(i>=0)return b+(i+1);}return f+'';}
+// Lives at the start of the main event (handicap: one fewer).
+function tStartLives(id){return tour.cfg.lives-(tPil(id).h&&tour.cfg.lives>1?1:0);}
 function tLife(n,max){var h='<span class="tr-life">';for(var i=0;i<max;i++)h+='<i'+(i<n?'':' class="off"')+'>●</i>';return h+'</span>';}
 
 // ── Heats ────────────────────────────────────────────────────────────────
@@ -138,7 +142,7 @@ function tSeed(){
 function tStartMain(){
   if(!tour.seed)tour.seed=tour.pilots.slice();
   tour.lives={};tour.wins={};tour.losses={};tour.out={};
-  tour.pilots.forEach(id=>{tour.lives[id]=tour.cfg.lives-(tPil(id).h&&tour.cfg.lives>1?1:0);tour.wins[id]=0;tour.losses[id]=0;});
+  tour.pilots.forEach(id=>{tour.lives[id]=tStartLives(id);tour.wins[id]=0;tour.losses[id]=0;});
   tour.stage='main';
   tour.rounds.push(tMainRound(1));
 }
@@ -283,7 +287,7 @@ function tHeatHtml(ri,hi,isNext){
   var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
   var adv=r.kind==='main'?tHeatAdv(h):0;
   var list=done?h.res.map((x,i)=>'<div class="tr-p"><span class="tr-ch">'+(i+1)+' 位</span><span>'+tDot(x.id)+esc(tName(x.id))+'</span><span class="tr-step">'+x.laps+' 周 '+(x.laps?fmt(x.total):'')+'</span><span>'+(r.kind==='main'?(i<adv?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>').join('')
-    :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch">Ch'+(i+1)+(f?' '+f:'')+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+(r.kind!=='qual'?tLife(tour.lives[id],tour.cfg.lives):'')+'</span><span></span></div>';}).join('');
+    :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+tLife(r.kind==='qual'?tStartLives(id):tour.lives[id],tour.cfg.lives)+'</span><span></span></div>';}).join('');
   var dup=done?[]:tClash(h),fix=dup.length&&isAuthed&&!cur;
   return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+(dup.length?'<span class="tr-tag warn"'+(fix?' style="cursor:pointer" onclick="tFixOpen('+ri+','+hi+')"':'')+'>⚠ 同じ周波数'+(fix?' ▶ 変える':'')+'</span>':'')+'<span style="flex:1"></span>'+btn+'</div>'+list+(fix&&tFixAt&&tFixAt.r===ri&&tFixAt.h===hi?tFixHtml(h,dup):'')+'</div>';
 }
