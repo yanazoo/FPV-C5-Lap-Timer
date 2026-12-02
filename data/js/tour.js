@@ -282,7 +282,7 @@ function tSteps(){
   if(tour.stage!=='done'&&tour.rounds[tour.rounds.length-1].kind!=='final')h+='<span>…</span><span>決勝</span>';
   return h+'</div>';
 }
-function tCfgText(){var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0];var hn=tour.pilots.filter(id=>tPil(id).h).length;return 'ライフ '+c.lives+(hn?'・ハンデ '+hn+' 人（−'+tHcN()+'）':'')+(c.pair==='man'?'・手動':c.pair==='rand'?'・ランダム':'')+'・'+c.size+' 人・上位 '+c.adv+' 人・'+race.t;}
+function tCfgText(){var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0];var hn=tour.pilots.filter(id=>tPil(id).h).length;return 'ライフ '+c.lives+(hn?'・ハンデ '+hn+' 人（−'+tHcN()+'）':'')+(c.pair==='man'?'・登録の順':c.pair==='rand'?'・ランダム':'')+'・'+c.size+' 人・上位 '+c.adv+' 人・'+race.t;}
 function tHeatHtml(ri,hi,isNext){
   var r=tour.rounds[ri],h=r.heats[hi],done=!!h.res,cur=tour.cur&&tour.cur.r===ri&&tour.cur.h===hi;
   var tag=done?'<span class="tr-tag done">終了</span>':cur?'<span class="tr-tag next">レース画面に設定中</span>':isNext?'<span class="tr-tag next">次</span>':'<span class="tr-tag">待ち</span>';
@@ -324,10 +324,11 @@ async function tFixApply(){
   await loadRoster();buildRaceCards();buildCalibCards();renderTour();
   toast('✓ '+rec.name+' を '+freqLabel(f)+' にしました。機体の VTX も合わせてください',6000);
 }
-// Manual pairing: a heat not flown and not on the race screen can change.
+// Changing the pairing by hand (random or registration order alike): a heat
+// not flown and not on the race screen can change.
 var tSwapSel=null;
 function tCanEdit(ri,hi){
-  if(!tour||tour.cfg.pair!=='man'||!isAuthed||ri!==tour.rounds.length-1||tour.stage==='done')return false;
+  if(!tour||!isAuthed||ri!==tour.rounds.length-1||tour.stage==='done')return false;
   var h=tour.rounds[ri].heats[hi];return !h.res&&!(tour.cur&&tour.cur.r===ri&&tour.cur.h===hi);
 }
 async function tSwapTap(ri,hi,i){
@@ -347,7 +348,7 @@ function tProgressHtml(){
   var alive=r.kind==='qual'?tour.pilots.length:tour.seed.filter(id=>tour.lives[id]>0).length;
   h+='<div class="tr-step" style="margin-bottom:8px">'+(r.kind==='qual'?'予選 '+r.no+' / '+tour.cfg.quals+'：全員が飛び、'+TOUR_RULES[tour.cfg.rule]+'で順位を決めます。'
     :r.kind==='final'?'決勝：残り '+alive+' 人。':'ラウンド '+r.no+'：残り '+alive+' 人。ライフが同じ人どうしで組んでいます。')+'</div>';
-  if(r.heats.some((x,hi)=>tCanEdit(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 手動：入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは変えられません）</div>';
+  if(r.heats.some((x,hi)=>tCanEdit(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは変えられません）</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   if(isAuthed)h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button></div>';
   h+='</div>';
@@ -390,7 +391,7 @@ function tCreateHtml(){
       +(d.hcap?'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">ハンデの人</label><div style="flex:1"><div class="tr-chips" id="tdHPilots"></div><div class="tr-step" style="margin-top:6px">選んだ人は −'+d.hcap+'（ライフ '+(d.lives-d.hcap)+'）から始まります。</div></div></div>':''):'')
     +tRow('1 ヒートの人数',tSel('tdSize',[2,3,4,5,6,7,8].map(n=>[n,n+' 人']),d.size))
     +tRow('勝ち上がり','<span id="tdAdvBox" style="flex:1;display:flex"></span>')
-    +tRow('組み合わせ',tSel('tdPair',[['rand','ランダム（自動）'],['man','手動（ヒートを入れ替え）']],d.pair))
+    +tRow('組み合わせ',tSel('tdPair',[['rand','ランダム'],['man','登録の順']],d.pair))
     +tRow('予選',tSel('tdQuals',[[0,'なし'],[1,'1 回'],[2,'2 回'],[3,'3 回']],d.quals))
     +tRow('予選の順位',tSel('tdRule',Object.keys(TOUR_RULES).map(k=>[k,TOUR_RULES[k]]),d.rule))
     +tRow('1 ヒート',tSel('tdRace',TOUR_RACES.map(x=>[x.k,x.t]),d.race))
