@@ -14,7 +14,9 @@
 var tour=null;          // the tournament, or null
 var tourDraft=null;     // the create form's choices
 var TOUR_RULES={laps:'周回数 → トータルタイム',best:'最速ラップ',c3:'連続 3 周のベスト'};
-var TOUR_RACES=[{k:'l3',t:'3 周',laps:3},{k:'l4',t:'4 周',laps:4},{k:'l5',t:'5 周',laps:5},{k:'t120',t:'2 分間の周回数',sec:120},{k:'t180',t:'3 分間の周回数',sec:180}];
+// A heat: 3-10 laps, or the laps flown in 1-5 minutes (keys "l<laps>" / "t<seconds>").
+var TOUR_RACES=[3,4,5,6,7,8,9,10].map(n=>({k:'l'+n,t:n+' 周',laps:n}))
+  .concat([1,2,3,4,5].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
 
 async function loadTour(){
   try{var r=await fetch('/api/tour',{cache:'no-store'});if(!r.ok)return;var d=await r.json();tour=d&&d.v?d:null;}catch(e){return;}
@@ -334,7 +336,7 @@ function tDraftShow(){
   var n=d.pick.length,e=document.getElementById('tdEst');
   if(n<2){e.textContent='2 人以上選んでください。';return;}
   var est=tEstimate({lives:d.lives,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},n),race=TOUR_RACES.find(x=>x.k===d.race);
-  var per=race.sec?race.sec/60+2:3,tot=est.q+est.m;
+  var per=race.sec?race.sec/60+2:Math.max(3,Math.round(2+race.laps*0.4)),tot=est.q+est.m;
   e.innerHTML='見込み：'+(est.q?'予選 '+est.q+' ヒート ＋ ':'')+'本戦 約 '+est.m+' ヒート ＝ <b style="color:var(--tx)">約 '+tot+' ヒート</b>（1 ヒート '+per+' 分なら 約 '+Math.round(tot*per)+' 分）<br>同じ周波数のパイロットは、なるべく別のヒートにします。';
 }
 function tDraftRead(){
