@@ -14,9 +14,9 @@
 var tour=null;          // the tournament, or null
 var tourDraft=null;     // the create form's choices
 var TOUR_RULES={laps:'周回数 → トータルタイム',best:'最速ラップ',c3:'連続 3 周のベスト'};
-// A heat: 3-10 laps, or the laps flown in 1-5 minutes (keys "l<laps>" / "t<seconds>").
+// A heat: 3-10 laps, or the laps flown in 1-8 minutes (keys "l<laps>" / "t<seconds>").
 var TOUR_RACES=[3,4,5,6,7,8,9,10].map(n=>({k:'l'+n,t:n+' 周',laps:n}))
-  .concat([1,2,3,4,5].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
+  .concat([1,2,3,4,5,6,7,8].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
 
 async function loadTour(){
   try{var r=await fetch('/api/tour',{cache:'no-store'});if(!r.ok)return;var d=await r.json();tour=d&&d.v?d:null;}catch(e){return;}
