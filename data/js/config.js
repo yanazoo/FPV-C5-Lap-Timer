@@ -1026,6 +1026,7 @@ async function fwOnline(){
 // Any release (an older one too, to go back): the list from GitHub (this
 // browser needs the internet; else type the version), written by the timer.
 var FW_MIN=[2,2,1];   // the first release with the online-update files
+var FW_BACK=5;        // how many releases back the list goes
 function fwVerNum(t){var m=/^v(\d+)\.(\d+)\.(\d+)$/.exec(t||'');return m?[+m[1],+m[2],+m[3]]:null;}
 function fwCmp(a,b){for(var i=0;i<3;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;}
 async function fwPickOpen(){
@@ -1035,12 +1036,14 @@ async function fwPickOpen(){
   try{
     var r=await fetch('https://api.github.com/repos/yanazoo/FPV-C5-Lap-Timer/releases?per_page=60');
     if(!r.ok)throw 0;
-    var list=(await r.json()).filter(x=>!x.draft&&!x.prerelease&&fwVerNum(x.tag_name)&&fwCmp(fwVerNum(x.tag_name),FW_MIN)>=0)
-      .map(x=>x.tag_name).sort((a,b)=>fwCmp(fwVerNum(b),fwVerNum(a)));
-    if(!list.length)throw 0;
-    sel.innerHTML=list.map((t,i)=>'<option value="'+t+'">'+t+(i===0?'（最新）':'')+(t===cur?'（今の版）':'')+'</option>').join('');
-    var i=list.indexOf(cur);sel.selectedIndex=i>=0&&i+1<list.length?i+1:0;   // the one before this, as a start
-    sel.style.display='';tag.style.display='none';
+    var cv=fwVerNum(cur);
+    // The 5 releases before this one (newest first); a newer one comes from "最新版を確認".
+    var list=(await r.json()).filter(x=>!x.draft&&!x.prerelease&&fwVerNum(x.tag_name)&&fwCmp(fwVerNum(x.tag_name),FW_MIN)>=0&&(!cv||fwCmp(fwVerNum(x.tag_name),cv)<0))
+      .map(x=>x.tag_name).sort((a,b)=>fwCmp(fwVerNum(b),fwVerNum(a))).slice(0,FW_BACK);
+    if(!list.length){box.style.display='none';fwSay('戻せる前の版がありません','var(--warn)');return;}
+    sel.innerHTML=list.map((t,i)=>'<option value="'+t+'">'+t+'（'+(i+1)+' つ前）</option>').join('');
+    sel.selectedIndex=0;
+    sel.style.display='';tag.style.display='none';fwSay('');
   }catch(e){
     sel.style.display='none';tag.style.display='';
     fwSay('版の一覧を読めませんでした（このスマホ・PC がインターネットにつながっていないなど）。書き込む版を入力してください（例：v2.4.0）。','var(--warn)');
@@ -1053,6 +1056,7 @@ async function fwPickWrite(){
   if(fwCmp(v,FW_MIN)<0){fwSay('ネットから書き込めるのは v2.2.1 以降です。それより前は Web 書き込みページで書き込んでください','var(--warn)');return;}
   var s=await loadFwInfo();if(!s)return;
   var cv=fwVerNum(s.version),older=cv&&fwCmp(v,cv)<0;
+  if(cv&&!older){fwSay('今の版（'+s.version+'）より前の版を入れてください。新しい版へは「最新版を確認」から更新します','var(--warn)');return;}
   var msg=tag+' を書き込みます。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。';
   if(older)msg+='\n\n前の版に戻します。新しい版で足した機能と設定は使えなくなります（設定は残るので、また新しい版にすれば戻ります）。'
     +(fwCmp(v,[3,0,0])<0?'\nv3.0.0 より前の版では、パイロットは 20 人までになります（21 人目以降は表示されず、パイロットを保存し直すと消えます）。大会の記録も使えません。':'');
