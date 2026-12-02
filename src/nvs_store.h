@@ -7,7 +7,7 @@ bool saveRosterPilot(int i);
 bool saveRosterAll();           // after a delete or restore (rewrites every pilot)
 // NVS entries free for new data (-1: unknown), and what one more pilot takes.
 int  nvsFreeEntries();
-int  nvsPilotEntries(int i);
+int  nvsPilotEntries();
 void saveActive();
 void saveSettings();
 void saveElrs();

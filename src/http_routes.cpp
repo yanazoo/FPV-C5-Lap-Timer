@@ -578,7 +578,7 @@ void registerHttpRoutes() {
                 if (rosterCount >= MAX_REGISTERED) { bad(req, "roster full"); return; }
                 // NVS (shared with every setting) can fill before 40 pilots.
                 int nvsFree = nvsFreeEntries();
-                if (nvsFree >= 0 && nvsFree < nvsPilotEntries(rosterCount) + 4) {
+                if (nvsFree >= 0 && nvsFree < nvsPilotEntries() + 4) {
                     req->send(507, "application/json", R"({"ok":false,"reason":"nvsfull"})");
                     return;
                 }

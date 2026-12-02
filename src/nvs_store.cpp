@@ -80,18 +80,19 @@ static void sanitizeElrs(ElrsSettings& e) {
 }
 static const uint32_t kElrsVer = 1;   // bump when ElrsSettings' layout changes
 
-// Pilots 1-20 as before ("p" / "c" / "u": firmware before v3.0.0 reads
-// them, so going back keeps them). Pilots 21-40 in one record each ("q"):
-// about half the NVS entries (the NVS partition, 20 KB, also holds the
-// WiFi calibration and every other setting).
-constexpr int kLegacyPilots = 20;
+// Each pilot in one record ("q0".."q39", the count in "n"): 6 NVS entries
+// a pilot, so 40 fit (the NVS partition, 20 KB, also holds the WiFi
+// calibration and every other setting). Up to v2.4.x each pilot took three
+// keys ("p" / "c" / "u", the count in "count"): read once and rewritten as
+// records at the first start. Firmware before v3.0.0 doesn't read records:
+// going back there, the pilots come back from the SD card backup.
 struct PilotRec {
     PilotRoster p;
     CalibConfig c;
     PilotUid    u;
 };
 
-int nvsPilotEntries(int i) { return i < kLegacyPilots ? 12 : 6; }
+int nvsPilotEntries() { return 6; }
 
 int nvsFreeEntries() {
     nvs_stats_t st;
@@ -101,25 +102,9 @@ int nvsFreeEntries() {
 
 static bool putPilot(int i) {
     char key[16];
-    if (i >= kLegacyPilots) {
-        PilotRec r{roster[i], rosterCal[i], rosterUid[i]};
-        snprintf(key, sizeof key, "q%d", i);
-        if (prefs.putBytes(key, &r, sizeof r) != sizeof r) return false;
-        for (const char* k : {"p%d", "c%d", "u%d"}) {   // a v3.0.0 test build's keys: free them
-            snprintf(key, sizeof key, k, i);
-            if (prefs.isKey(key)) prefs.remove(key);
-        }
-        return true;
-    }
-    bool ok = true;
-    snprintf(key, sizeof key, "p%d", i);
-    ok &= prefs.putBytes(key, &roster[i], sizeof roster[i]) == sizeof roster[i];
-    snprintf(key, sizeof key, "c%d", i);
-    ok &= prefs.putBytes(key, &rosterCal[i], sizeof rosterCal[i]) == sizeof rosterCal[i];
-    snprintf(key, sizeof key, "u%d", i);
-    if (rosterUid[i].set) ok &= prefs.putBytes(key, rosterUid[i].uid, 6) == 6;
-    else if (prefs.isKey(key)) prefs.remove(key);
-    return ok;
+    PilotRec r{roster[i], rosterCal[i], rosterUid[i]};
+    snprintf(key, sizeof key, "q%d", i);
+    return prefs.putBytes(key, &r, sizeof r) == sizeof r;
 }
 
 bool saveRosterPilot(int i) {
@@ -127,7 +112,7 @@ bool saveRosterPilot(int i) {
     prefs.begin("pilots", false);
     bool ok = putPilot(i);
     // A new pilot not saved: the count stays (the caller takes it back).
-    if (ok) ok = prefs.putInt("count", rosterCount) == sizeof(int32_t);
+    if (ok) ok = prefs.putInt("n", rosterCount) == sizeof(int32_t);
     prefs.end();
     if (!ok) Serial.printf("[NVS] pilot %d not saved: NVS full? (%d entries free)\n", i + 1, nvsFreeEntries());
     return ok;
@@ -140,7 +125,7 @@ bool saveRosterAll() {
     int saved = 0;
     for (int i = 0; i < rosterCount && ok; i++) ok = putPilot(i), saved += ok;
     // Full: keep the pilots that went in (a later restart shows those).
-    prefs.putInt("count", saved);
+    prefs.putInt("n", saved);
     prefs.end();
     if (!ok) {
         Serial.printf("[NVS] only %d of %d pilots saved: NVS full\n", saved, rosterCount);
@@ -269,13 +254,15 @@ void loadAll() {
     prefs.begin("pilots", true);
     // Never saved a roster (a new or erased timer): start with the default
     // pilots below. A roster emptied by hand has its count (0) and stays empty.
-    bool freshRoster = !prefs.isKey("count");
-    rosterCount = constrain(prefs.getInt("count", 0), 0, MAX_REGISTERED);
+    bool records = prefs.isKey("n");
+    bool freshRoster = !records && !prefs.isKey("count");
+    bool oldKeys = !records && !freshRoster;   // saved by v2.4.x or before: rewrite as records
+    rosterCount = constrain(prefs.getInt(records ? "n" : "count", 0), 0, MAX_REGISTERED);
     for (int i = 0; i < rosterCount; i++) {
         char key[16];
         PilotRec rec;
         snprintf(key, sizeof key, "q%d", i);
-        if (i >= kLegacyPilots && prefs.isKey(key) && prefs.getBytes(key, &rec, sizeof rec) == sizeof rec) {
+        if (prefs.isKey(key) && prefs.getBytes(key, &rec, sizeof rec) == sizeof rec) {
             roster[i] = rec.p, rosterCal[i] = rec.c, rosterUid[i] = rec.u;
             roster[i].name[sizeof roster[i].name - 1] = '\0';
             roster[i].yomi[sizeof roster[i].yomi - 1] = '\0';
@@ -285,7 +272,7 @@ void loadAll() {
             utf8::copy(roster[i].bind, roster[i].bind, sizeof roster[i].bind);
             continue;
         }
-        // (Pilots 21-40 from a v3.0.0 test build: the "p" / "c" / "u" keys.)
+        // The old keys (v2.4.x and before, and pilots 1-20 of a v3.0.0 test build).
         snprintf(key, sizeof key, "p%d", i);
         if (prefs.getBytes(key, &roster[i], sizeof roster[i]) != sizeof roster[i]) {
             memset(&roster[i], 0, sizeof roster[i]);
@@ -314,6 +301,11 @@ void loadAll() {
         for (int s = 0; s < MAX_ACTIVE; s++) activePilots[s] = rosterValid(tmp[s]) ? tmp[s] : -1;
     prefs.end();
     if (freshRoster) seedDefaultPilots();
+    else if (oldKeys) {
+        saveRosterAll();   // the old keys go, the records go in (fewer NVS entries)
+        saveActive();
+        Serial.printf("[NVS] %d pilots rewritten as records\n", rosterCount);
+    }
 
     prefs.begin("settings", true);
     Settings st;
