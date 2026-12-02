@@ -13,7 +13,7 @@
 
 var tour=null;          // the tournament, or null
 var tourDraft=null;     // the create form's choices
-var TOUR_RULES={laps:'周回数 → トータルタイム',best:'最速ラップ',c3:'連続 3 周のベスト'};
+var TOUR_RULES={laps:'周回数 → トータルタイム → ベストラップ',best:'最速ラップ',c3:'連続 3 周のベスト'};
 // A heat: 3-10 laps, or the laps flown in 1-8 minutes (keys "l<laps>" / "t<seconds>").
 var TOUR_RACES=[3,4,5,6,7,8,9,10].map(n=>({k:'l'+n,t:n+' 周',laps:n}))
   .concat([1,2,3,4,5,6,7,8].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
@@ -99,7 +99,9 @@ function tBest3(laps){var b=0;for(var i=0;i+2<laps.length;i++){var s=laps[i]+lap
 // Orders results (objects with laps, total, best, c3, and seed) by a rule.
 function tSort(rows,rule){
   var seed=id=>{var i=tour.seed?tour.seed.indexOf(id):-1;return i<0?999:i;};
-  var byLaps=(a,b)=>(b.laps-a.laps)||((a.laps?a.total:0)-(b.laps?b.total:0))||(seed(a.id)-seed(b.id));
+  // laps (more first), total time, best lap (a pilot with one first), seed
+  var byLaps=(a,b)=>(b.laps-a.laps)||((a.laps?a.total:0)-(b.laps?b.total:0))
+    ||((a.best?0:1)-(b.best?0:1))||((a.best||0)-(b.best||0))||(seed(a.id)-seed(b.id));
   var byKey=k=>(a,b)=>((a[k]?0:1)-(b[k]?0:1))||(a[k]-b[k])||byLaps(a,b);
   return rows.slice().sort(rule==='best'?byKey('best'):rule==='c3'?byKey('c3'):byLaps);
 }
