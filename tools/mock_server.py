@@ -759,7 +759,8 @@ class Handler(SimpleHTTPRequestHandler):
             path = q.get("path", [""])[0]
             if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
-            if not re.fullmatch(r"/(qr_[A-Za-z0-9_-]+\.png|tour_[A-Za-z0-9_-]+\.csv)", path) or not raw or len(raw) > 160 * 1024:
+            big = path.startswith("/tour_") and path.endswith(".png")   # a tournament's picture: up to 1900 KB
+            if not re.fullmatch(r"/(qr_[A-Za-z0-9_-]+\.png|tour_[A-Za-z0-9_-]+\.(csv|png))", path) or not raw or len(raw) > (1900 if big else 160) * 1024:
                 return self.reply({"ok": False, "reason": "path" if raw else "size"}, 400)
             SD_FILES[path[1:]] = (raw, int(time.time()))
             state["posts"].append([p, {"path": path, "size": len(raw)}])

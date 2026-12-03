@@ -412,9 +412,10 @@ bool sdSecretFile(const String& path) {
 
 // A connection QR image the browser drew: /qr_<a-z0-9_->.png only.
 bool qrImagePath(const String& path) {
-    // The connection QR image, or a tournament's results (tour_*.csv).
+    // The connection QR image, or a tournament's results (tour_*.csv) and
+    // its picture (tour_*.png).
     bool qr = path.startsWith("/qr_") && path.endsWith(".png");
-    bool tour = path.startsWith("/tour_") && path.endsWith(".csv");
+    bool tour = path.startsWith("/tour_") && (path.endsWith(".csv") || path.endsWith(".png"));
     if ((!qr && !tour) || path.length() > 40) return false;
     for (size_t i = qr ? 4 : 6; i < path.length() - 4; i++) {
         char ch = path[i];
@@ -423,6 +424,9 @@ bool qrImagePath(const String& path) {
     return true;
 }
 const size_t kQrImageMax = 300 * 1024;
+// A tournament's picture: the standings and every heat (under the 2 MB a
+// download can be).
+const size_t kTourImageMax = 1900 * 1024;
 const char* const kTourFile = "/tour.json";   // the tournament (LittleFS)
 const char* const kTourTmp  = "/tour.tmp";    // until the last piece is in
 const size_t kTourMax = 256 * 1024;
@@ -946,7 +950,7 @@ void registerHttpRoutes() {
                 String token = req->hasParam("token") ? req->getParam("token")->value() : "";
                 if (!wsTokenValid(token)) n->code = 403, n->why = R"({"ok":false,"reason":"login"})";
                 else if (!qrImagePath(path)) n->code = 400, n->why = R"({"ok":false,"reason":"path"})";
-                else if (!total || total > kQrImageMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
+                else if (!total || total > (path.startsWith("/tour_") && path.endsWith(".png") ? kTourImageMax : kQrImageMax)) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
                 req->_tempObject = n;
             }
             QrUpload* u = reinterpret_cast<QrUpload*>(req->_tempObject);
