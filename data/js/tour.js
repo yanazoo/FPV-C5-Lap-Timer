@@ -482,7 +482,8 @@ function tDraftShow(){
   else if(hb)hb.innerHTML=rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>{var k=d.hc[r.id]||0;
     return '<label class="tr-chip'+(k?' on':'')+'">'+esc(r.name)+'<select data-hid="'+r.id+'" onchange="tDraftRead()" style="margin-left:4px;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:4px;font-size:12px;padding:1px 2px">'
       +Array.from({length:d.lives},(_,i)=>'<option value="'+i+'"'+(i===k?' selected':'')+'>'+(i?'−'+i:'なし')+'</option>').join('')+'</select></label>';}).join('')||'<span class="res-muted">参加パイロットを選んでください</span>';
-  var maxAdv=Math.max(1,Math.floor(d.size/2));if(d.adv>maxAdv)d.adv=maxAdv;
+  // top 1 up to all but one of a heat
+  var maxAdv=Math.max(1,d.size-1);if(d.adv>maxAdv)d.adv=maxAdv;
   document.getElementById('tdAdvBox').innerHTML=tSel('tdAdv',Array.from({length:maxAdv},(_,i)=>[i+1,'上位 '+(i+1)+' 人']),d.adv);
   document.getElementById('tdCount').textContent=d.pick.length+' 人を選択中';
   var n=d.pick.length,e=document.getElementById('tdEst');
