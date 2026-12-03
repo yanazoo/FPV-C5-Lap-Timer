@@ -452,15 +452,17 @@ function tRow(l,c){return '<div class="config-row" style="gap:8px"><label style=
 // (today, this browser's clock).
 function tToday(){var d=new Date();return d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2);}
 function tCreateHtml(){
-  if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,hcap:0,hc:{},pair:'rand',size:4,adv:2,quals:0,rule:'laps',race:'l3'};
+  if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,hcap:0,hpick:[],hc:{},pair:'rand',size:4,adv:2,quals:0,rule:'laps',race:'l3'};
   var d=tourDraft;
   return '<div class="global-config-card"><h3 class="global-title">🏆 大会を作る</h3>'
     +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"><span class="res-muted" style="white-space:nowrap">'+tToday()+'</span>')
     +'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">参加パイロット</label><div style="flex:1"><div class="tr-chips" id="tdPilots"></div>'
     +'<div class="tr-step" style="margin-top:6px"><span id="tdCount"></span>　<a href="#" onclick="tDraftAll(true);return false" style="color:var(--accent)">全員</a>・<a href="#" onclick="tDraftAll(false);return false" style="color:var(--accent)">解除</a></div></div></div>'
     +tRow('ライフ',tSel('tdLives',[1,2,3,4,5].map(n=>[n,n+'（'+n+' 回負けで敗退）']),d.lives))
-    +(d.lives>=2?tRow('ハンデ制',tSel('tdHcap',[[0,'なし'],[1,'あり（1 人ずつ選ぶ）']],d.hcap))
-      +(d.hcap?'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">ハンデ</label><div style="flex:1"><div class="tr-chips" id="tdHPilots"></div><div class="tr-step" style="margin-top:6px">−1 から −'+(d.lives-1)+' まで、人ごとに選べます（−2 ならライフ '+Math.max(1,d.lives-2)+' から）。</div></div></div>':''):'')
+    // ハンデ制: none, the same −k for all chosen (hpick), or each pilot's own (hc)
+    +(d.lives>=2?tRow('ハンデ制',tSel('tdHcap',[[0,'なし']].concat(Array.from({length:d.lives-1},(_,i)=>[i+1,'−'+(i+1)+'（ライフ '+(d.lives-i-1)+' から・選んだ人）']),[['p','人ごとに選ぶ']]),d.hcap))
+      +(d.hcap?'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">ハンデの人</label><div style="flex:1"><div class="tr-chips" id="tdHPilots"></div><div class="tr-step" style="margin-top:6px">'
+        +(d.hcap==='p'?'人ごとに −1 から −'+(d.lives-1)+' まで選べます（−2 ならライフ '+Math.max(1,d.lives-2)+' から）。':'選んだ人は −'+d.hcap+'（ライフ '+(d.lives-d.hcap)+'）から始まります。')+'</div></div></div>':''):'')
     +tRow('1 ヒートの人数',tSel('tdSize',[2,3,4,5,6,7,8].map(n=>[n,n+' 人']),d.size))
     +tRow('勝ち上がり','<span id="tdAdvBox" style="flex:1;display:flex"></span>')
     +tRow('組み合わせ',tSel('tdPair',[['rand','ランダム'],['man','登録の順']],d.pair))
@@ -475,7 +477,9 @@ function tDraftShow(){
   d.pick=d.pick.filter(id=>rosterById[id]);
   box.innerHTML=rosterData.map((r,i)=>'<label class="tr-chip'+(d.pick.indexOf(r.id)>=0?' on':'')+'"><input type="checkbox" data-id="'+r.id+'"'+(d.pick.indexOf(r.id)>=0?' checked':'')+' onchange="tDraftRead()"><span class="res-dot" style="background:'+PCOLORS[i%PCOLORS.length]+'"></span>'+esc(r.name)+'</label>').join('');
   var hb=document.getElementById('tdHPilots');
-  if(hb)hb.innerHTML=rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>{var k=d.hc[r.id]||0;
+  d.hpick=d.hpick.filter(id=>d.pick.indexOf(id)>=0);
+  if(hb&&d.hcap!=='p')hb.innerHTML=rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>'<label class="tr-chip'+(d.hpick.indexOf(r.id)>=0?' on':'')+'"><input type="checkbox" data-hid="'+r.id+'"'+(d.hpick.indexOf(r.id)>=0?' checked':'')+' onchange="tDraftRead()">'+esc(r.name)+'</label>').join('')||'<span class="res-muted">参加パイロットを選んでください</span>';
+  else if(hb)hb.innerHTML=rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>{var k=d.hc[r.id]||0;
     return '<label class="tr-chip'+(k?' on':'')+'">'+esc(r.name)+'<select data-hid="'+r.id+'" onchange="tDraftRead()" style="margin-left:4px;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:4px;font-size:12px;padding:1px 2px">'
       +Array.from({length:d.lives},(_,i)=>'<option value="'+i+'"'+(i===k?' selected':'')+'>'+(i?'−'+i:'なし')+'</option>').join('')+'</select></label>';}).join('')||'<span class="res-muted">参加パイロットを選んでください</span>';
   var maxAdv=Math.max(1,Math.floor(d.size/2));if(d.adv>maxAdv)d.adv=maxAdv;
@@ -492,10 +496,13 @@ function tDraftRead(){
   d.name=v('tdName').value;
   d.pick=[...document.querySelectorAll('#tdPilots input[data-id]')].filter(x=>x.checked).map(x=>+x.dataset.id);
   var lv=d.lives,hc=d.hcap;d.lives=+v('tdLives').value;
-  if(v('tdHcap'))d.hcap=+v('tdHcap').value;
+  // the pilots as shown (ticks, or each one's −k), then the mode chosen now
+  if(v('tdHPilots')&&hc!=='p')d.hpick=[...document.querySelectorAll('#tdHPilots input[data-hid]')].filter(x=>x.checked).map(x=>+x.dataset.hid);
   document.querySelectorAll('#tdHPilots select[data-hid]').forEach(x=>{var k=+x.value;if(k)d.hc[x.dataset.hid]=k;else delete d.hc[x.dataset.hid];});
+  if(v('tdHcap')){var hv=v('tdHcap').value;d.hcap=hv==='p'?'p':+hv;}
   // each pilot's handicap: −1 up to one life short of all (lives 2: −1 … lives 5: −4)
   if(d.lives<2)d.hcap=0;
+  if(d.hcap!=='p'&&d.hcap>d.lives-1)d.hcap=d.lives-1;
   for(var k in d.hc)if(d.hc[k]>d.lives-1)d.hc[k]=d.lives-1;
   d.size=+v('tdSize').value;d.adv=+(v('tdAdv')?v('tdAdv').value:d.adv);d.quals=+v('tdQuals').value;d.pair=v('tdPair').value;d.rule=v('tdRule').value;d.race=v('tdRace').value;
   // the handicap rows come and go with the lives / ハンデ制
@@ -503,7 +510,7 @@ function tDraftRead(){
   tDraftShow();
 }
 // The handicaps of the pilots picked, in their tournament order (none when off).
-function tDraftHc(){var d=tourDraft;return rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>d.lives>=2&&d.hcap?Math.min(d.lives-1,d.hc[r.id]||0):0);}
+function tDraftHc(){var d=tourDraft;return rosterData.filter(r=>d.pick.indexOf(r.id)>=0).map(r=>d.lives<2||!d.hcap?0:d.hcap==='p'?Math.min(d.lives-1,d.hc[r.id]||0):d.hpick.indexOf(r.id)>=0?Math.min(d.lives-1,d.hcap):0);}
 function tDraftAll(on){tourDraft.pick=on?rosterData.map(r=>r.id):[];tDraftShow();}
 async function tourCreate(){
   var d=tourDraft;
