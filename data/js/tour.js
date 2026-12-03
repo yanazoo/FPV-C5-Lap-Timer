@@ -475,7 +475,7 @@ function tProgressHtml(){
     :r.kind==='final'?'決勝：残り '+alive+' 人。':'ラウンド '+r.no+'：残り '+alive+' 人。ライフが同じ人どうしで組んでいます。')+'</div>';
   if(r.heats.some((x,hi)=>tCanEdit(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは変えられません）。飛べない人は「欠場」（ライフ −1）。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
-  if(isAuthed)h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button></div>';
+  if(isAuthed)h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveImage(null,true)">🖼 組み合わせを画像で SD に保存</button><button class="btn-secondary" onclick="tourQuit()">大会を終了</button></div>';
   h+='</div>';
   if(tour.stage==='main'){
     h+='<div class="card"><div class="res-head" style="flex-wrap:wrap"><b>❤ 残りライフ</b><span class="res-muted" style="white-space:normal">負けるたびに 1 減り、0 で敗退</span></div>'
@@ -803,18 +803,22 @@ function tImgModel(sdName){
     rounds:tLivePast().rounds};
 }
 function tImgFit(g,s,w){s=String(s);if(g.measureText(s).width<=w)return s;while(s.length&&g.measureText(s+'…').width>w)s=s.slice(0,-1);return s+'…';}
+function tImgF(px,b){return (b?'bold ':'')+px+'px '+TIMG_FONT;}
+function tImgTxt(g,s,x,y,px,col,bold,al,mw){g.font=tImgF(px,bold);g.fillStyle=col||'#111';g.textAlign=al||'left';g.fillText(mw?tImgFit(g,s,mw):s,x,y);}
+// A text cut into lines that fit w.
+function tImgWrap(s,px,w){var c=document.createElement('canvas').getContext('2d'),L=[''];c.font=tImgF(px,false);
+  for(var ch of s){if(c.measureText(L[L.length-1]+ch).width>w)L.push('');L[L.length-1]+=ch;}return L;}
+// The title block, as on both pictures.
+function tImgHead(title,sub){var P=TIMG_PAD,IW=TIMG_W-2*P;
+  return {h:150,draw:(g,y)=>{tImgTxt(g,title,P,y+52,46,'#111',true,'left',IW);tImgTxt(g,sub,P,y+96,24,'#555',false,'left',IW);g.fillStyle='#e3b341';g.fillRect(P,y+120,IW,4);}};}
 // Blocks: {h, draw(g, y)}; the pages are filled with them in order.
 function tImgBlocks(m){
-  var W=TIMG_W,P=TIMG_PAD,IW=W-2*P,B=[],F=(px,b)=>(b?'bold ':'')+px+'px '+TIMG_FONT;
-  var txt=(g,s,x,y,px,col,bold,al,mw)=>{g.font=F(px,bold);g.fillStyle=col||'#111';g.textAlign=al||'left';g.fillText(mw?tImgFit(g,s,mw):s,x,y);};
-  B.push({h:150,draw:(g,y)=>{txt(g,'🏆 '+m.name+'　最終順位',P,y+52,46,'#111',true,'left',IW);
-    txt(g,(m.when?m.when+'　':'')+(m.cfg||''),P,y+96,24,'#555',false,'left',IW);
-    g.fillStyle='#e3b341';g.fillRect(P,y+120,IW,4);}});
+  var W=TIMG_W,P=TIMG_PAD,IW=W-2*P,B=[],F=tImgF,txt=tImgTxt;
+  B.push(tImgHead('🏆 '+m.name+'　最終順位',(m.when?m.when+'　':'')+(m.cfg||'')));
   // the standings: one column up to 12, else two
   var S=m.standings,two=S.length>12,cw=two?(IW-30)/2:IW,rows=two?Math.ceil(S.length/2):S.length,RH=66;
   // the rule, wrapped
-  var rule=(()=>{var c=document.createElement('canvas').getContext('2d'),L=[''],s='順位の決め方：'+TOUR_ORDER;c.font=F(20,false);
-    for(var ch of s){if(c.measureText(L[L.length-1]+ch).width>IW)L.push('');L[L.length-1]+=ch;}return L;})();
+  var rule=tImgWrap('順位の決め方：'+TOUR_ORDER,20,IW);
   B.push({h:16+rule.length*28,draw:(g,y)=>rule.forEach((l,i)=>txt(g,l,P,y+30+i*28,20,'#555'))});
   var medal=['#c9971c','#8a939e','#b8743a'];
   for(var r0=0;r0<rows;r0++)(r=>{B.push({h:RH,draw:(g,y)=>{
@@ -859,8 +863,8 @@ function tImgBlocks(m){
   });
   return B;
 }
-function tImgPages(m){
-  var B=tImgBlocks(m),pages=[[]],h=TIMG_PAD,CONT=70;
+function tImgPages(B){
+  var pages=[[]],h=TIMG_PAD,CONT=70;
   B.forEach(b=>{
     if(h+b.h>TIMG_MAXH-TIMG_PAD&&pages[pages.length-1].length){
       pages.push([]);h=TIMG_PAD+CONT;
@@ -871,31 +875,82 @@ function tImgPages(m){
   });
   return pages;
 }
-function tImgDraw(m,pages,pi){
+function tImgDraw(name,pages,pi){
   var hs=pages[pi].reduce((a,b)=>a+b.h,0)+TIMG_PAD*2+(pi?70:0)+40;
   var cv=document.createElement('canvas');cv.width=TIMG_W;cv.height=hs;
   var g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.textBaseline='alphabetic';
   var y=TIMG_PAD;
-  if(pi){g.font='bold 28px '+TIMG_FONT;g.fillStyle='#111';g.textAlign='left';g.fillText(tImgFit(g,'🏆 '+m.name+'（つづき '+(pi+1)+' / '+pages.length+'）',TIMG_W-2*TIMG_PAD),TIMG_PAD,y+36);y+=70;}
+  if(pi){g.font='bold 28px '+TIMG_FONT;g.fillStyle='#111';g.textAlign='left';g.fillText(tImgFit(g,'🏆 '+name+'（つづき '+(pi+1)+' / '+pages.length+'）',TIMG_W-2*TIMG_PAD),TIMG_PAD,y+36);y+=70;}
   pages[pi].forEach(b=>{b.draw(g,y);y+=b.h;});
   g.font='16px '+TIMG_FONT;g.fillStyle='#999';g.textAlign='right';
   g.fillText('FPV C5 Lap Timer'+(pages.length>1?'　'+(pi+1)+' / '+pages.length:''),TIMG_W-TIMG_PAD,hs-20);
   return cv;
 }
+// The heats of the round now (before it is flown, to hand out): the
+// rules, then each heat with the pilots' VTX channels, lives and handicaps
+// (a heat already flown: its result).
+function tImgLineup(){
+  var ri=tour.rounds.length-1,r=tour.rounds[ri],P=TIMG_PAD,IW=TIMG_W-2*P,B=[],txt=tImgTxt;
+  var rn=r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'決勝':'ラウンド '+r.no,d=new Date();
+  B.push(tImgHead('🏆 '+tour.name+'　'+rn+' の組み合わせ',d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2)+' '+pad(d.getHours(),2)+':'+pad(d.getMinutes(),2)+'　'+tCfgText()));
+  // this tournament's rules, as on the tournament tab
+  var dv=document.createElement('div');dv.innerHTML=tRulesHtml(true);
+  var L=[];[...dv.querySelectorAll('li')].forEach(li=>tImgWrap('・'+li.textContent,20,IW).forEach(l=>L.push(l)));
+  B.push({h:20+L.length*28,draw:(g,y)=>L.forEach((l,i)=>txt(g,l,P,y+28+i*28,20,'#444'))});
+  B.push({h:20,draw:()=>{}});
+  var cols=4,gap=16,cw=(IW-gap*(cols-1))/cols,LH=34,hs=r.heats.map((h,hi)=>({h:h,hi:hi}));
+  var title=t=>({h:54,draw:(g,y)=>{txt(g,t,P,y+38,30,'#111',true);txt(g,hs.length+' ヒート・'+(r.kind==='main'?'上位 '+tour.cfg.adv+' 人が勝ち上がり':r.kind==='qual'?TOUR_RULES[tour.cfg.rule]+'で順位':'着順で最終順位'),P+IW,y+38,20,'#777',false,'right');g.fillStyle='#ddd';g.fillRect(P,y+48,IW,2);}});
+  B.push(title(rn));
+  for(var s0=0;s0<hs.length;s0+=cols)(row=>{
+    var bh=12+Math.max.apply(null,row.map(x=>44+(x.h.res||x.h.pilots).length*LH));
+    B.push({h:bh,cont:title(rn+'（つづき）'),draw:(g,y)=>row.forEach((x,c)=>{
+      var X=P+c*(cw+gap),h=x.h,done=!!h.res,list=done?h.res:h.pilots,ch=44+list.length*LH;
+      g.strokeStyle='#c9ced6';g.lineWidth=2;g.strokeRect(X,y,cw,ch);
+      txt(g,r.kind==='final'?'決勝':'ヒート '+(x.hi+1),X+12,y+30,22,'#111',true);
+      txt(g,done?(h.bye?'不戦勝・レースなし':'終了'):r.kind==='main'?'上位 '+tHeatAdv(h)+' 人':'',X+cw-12,y+30,16,'#777',false,'right');
+      list.forEach((z,i)=>{var Y=y+44+i*LH+24;
+        if(done){
+          var mk=tMark(r,h,z,i),skip=mk==='不戦勝'||mk==='欠場',m2=mk==='勝ち上がり'?['✓','#1a9e4a']:mk==='ライフ-1'?['−1','#e5484d']:mk==='欠場'?['欠場','#e5484d']:mk==='不戦勝'?['不戦勝','#1a9e4a']:null,mw=m2?(m2[0].length>1?54:26):0;
+          txt(g,skip?'—':String(i+1),X+14,Y,19,'#555',true);
+          if(m2)txt(g,m2[0],X+cw-10,Y,m2[0].length>1?16:20,m2[1],true,'right');
+          var rs=skip?'':z.laps+'周 '+(z.laps?fmt(z.total):'');txt(g,rs,X+cw-14-mw,Y,17,'#333',false,'right');
+          g.font=tImgF(17,false);txt(g,tName(z.id),X+44,Y,20,'#111',false,'left',cw-70-g.measureText(rs).width-mw);
+          return;
+        }
+        // not flown: channel, name (handicap), lives; absent marked
+        var id=z,ab=tAbs(h,id),lv=r.kind==='qual'?tStartLives(id):tour.lives[id],mx=tour.cfg.lives;
+        txt(g,tChan(tFreq(id)),X+12,Y,20,ab?'#aaa':'#1f6feb',true);
+        var dw=mx*16,dx=X+cw-12-dw;
+        if(ab)txt(g,'欠場',X+cw-12,Y,17,'#e5484d',true,'right');
+        else for(var k=0;k<mx;k++){g.beginPath();g.arc(dx+k*16+6,Y-7,6,0,7);g.fillStyle=k<lv?'#e5484d':'#d0d4da';g.fill();}
+        var hc=tHcOf(id),nmW=(ab?cw-150:dx-X-80)-(hc?62:0);
+        txt(g,tName(id),X+70,Y,20,ab?'#aaa':'#111',true,'left',nmW);
+        if(hc){g.font=tImgF(20,true);var nw=Math.min(g.measureText(tName(id)).width,nmW);txt(g,'ハンデ−'+hc,X+76+nw,Y,14,'#a77a10',true);}
+      });
+    })});
+  })(hs.slice(s0,s0+cols));
+  return {blocks:B,tag:r.kind==='qual'?'q'+r.no:r.kind==='final'?'f':'r'+r.no};
+}
 var tourImgBusy=false;
 // sdName: a tournament CSV on the card (its picture is named after it);
 // none: this tournament.
-async function tourSaveImage(sdName){
+// lineup: the heats of the round now instead (tour_…_r1.png).
+async function tourSaveImage(sdName,lineup){
   if(!isAuthed){toast('🔒 ログインしてください');return;}
   if(raceRunning){toast('⚠️ レース中は保存できません');return;}
   if(tourImgBusy)return;
-  var m=tImgModel(sdName);if(!m||!m.standings.length){toast('⚠️ 大会の結果がありません');return;}
-  var base=sdName?sdName.replace(/\.csv$/,''):(()=>{var d=new Date();return 'tour_'+d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);})();
+  var B,title,base;
+  var stamp=()=>{var d=new Date();return 'tour_'+d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);};
+  if(lineup){if(!tour||!tour.rounds.length)return;var l=tImgLineup();B=l.blocks;title=tour.name;base=stamp()+'_'+l.tag;}
+  else{
+    var m=tImgModel(sdName);if(!m||!m.standings.length){toast('⚠️ 大会の結果がありません');return;}
+    B=tImgBlocks(m);title=m.name;base=sdName?sdName.replace(/\.csv$/,''):stamp();
+  }
   tourImgBusy=true;
   try{
-    var pages=tImgPages(m),saved=[];
+    var pages=tImgPages(B),saved=[];
     for(var i=0;i<pages.length;i++){
-      var cv=tImgDraw(m,pages,i),blob=await new Promise(ok=>cv.toBlob(ok,'image/png'));
+      var cv=tImgDraw(title,pages,i),blob=await new Promise(ok=>cv.toBlob(ok,'image/png'));
       cv.width=cv.height=1;   // let the memory go before the next page
       var name=base+(i?'_'+(i+1):'')+'.png';
       var r=await fetch('/api/sd/upload?path='+encodeURIComponent('/'+name)+'&token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:blob});
