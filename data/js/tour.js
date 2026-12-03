@@ -274,7 +274,8 @@ function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝'
 function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
   if(!tour){el.innerHTML=(isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed)tDraftShow();return;}
-  el.innerHTML=(tour.stage==='done'?tFinalHtml():tProgressHtml())+tGuideHtml();
+  // viewers: this tournament's rules, open; the organiser's guide is for the organiser
+  el.innerHTML=(tour.stage==='done'?tFinalHtml():tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
 }
 function tSteps(){
   var h='<div class="tr-steps">';
@@ -497,6 +498,19 @@ function tourCallNext(){
   var L=tNextLines();
   if(!L){toast('ℹ️ このラウンドは、このヒートで最後です');return;}
   tSay(L);toast('📢 '+L.join(' '),5000);
+}
+
+// ── This tournament's rules (for everyone watching, from its settings) ──
+function tRulesHtml(open){
+  var c=tour.cfg,race=TOUR_RACES.find(x=>x.k===c.race)||TOUR_RACES[0],hp=tour.pilots.filter(id=>tPil(id).h);
+  var L=['<b>ライフ '+c.lives+'</b>：ヒートで上位 '+c.adv+' 人に入れないとライフ（●）が 1 減り、0 で敗退です。',
+    '1 ヒートは <b>'+c.size+' 人まで</b>、<b>'+race.t+'</b>。順位は '+TOUR_RULES.laps+' の順で決めます。'];
+  if(hp.length)L.push('<b>ハンデ</b>：'+hp.map(id=>esc(tName(id))).join('、')+' は ライフ '+Math.max(1,c.lives-tHcN())+' からスタート（−'+tHcN()+'）。');
+  L.push(c.quals?'<b>予選 '+c.quals+' 回</b>：全員が飛び、'+TOUR_RULES[c.rule]+'で順位（シード）を決めます。':'<b>予選なし</b>：'+(c.pair==='man'?'登録の順':'ランダム')+'で組み合わせます。');
+  L.push('本戦はライフが同じ人どうしでヒートを組みます。残りが 1 ヒート分になったら<b>決勝</b>。');
+  L.push('最終順位は決勝の着順、そのあとは敗退が遅かった順です。');
+  return '<div class="card"><details'+(open?' open':'')+'><summary class="res-head" style="cursor:pointer"><b>📖 この大会のルール</b><span class="res-muted">'+esc(tour.name)+'</span></summary>'
+    +'<ul class="tr-step" style="margin:8px 0 0 18px;padding:0;line-height:1.8">'+L.map(x=>'<li>'+x+'</li>').join('')+'</ul></details></div>';
 }
 
 // ── How to run it (a short guide under the tournament) ─────────────────
