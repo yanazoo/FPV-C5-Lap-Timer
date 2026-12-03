@@ -403,6 +403,8 @@ OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps 
 
 
 NOTIFY = {"buzzer": True, "led": True, "evBuz": 63, "evLed": 63, "vbatOn": True, "vbatRatio": 2.0, "vbatAlarm": 3.5}
+TOUR = {}   # the tournament the web UI keeps on the timer
+EDGES = {}  # per slot: gate enter / exit counters (rssi_all "en" / "ex")
 SYS = {"crashes": 1}   # 0 after "clear" on the settings tab
 FW = {"state": "idle", "latest": "", "phase": 0, "pct": 0, "error": "", "uploads": []}
 
@@ -631,6 +633,8 @@ class Handler(SimpleHTTPRequestHandler):
                                "viewers": viewers, "viewerLimit": CONN["viewHost"]})
         if p == "/api/update":
             return self.reply(fw_status())
+        if p == "/api/tour":
+            return self.reply(TOUR)
         if p == "/api/notify":
             return self.reply({**NOTIFY, **({"vbat": mock_vbat()} if NOTIFY["vbatOn"] else {})})
         if p == "/api/sys":
@@ -728,6 +732,10 @@ class Handler(SimpleHTTPRequestHandler):
                 threading.Timer(1.5, lambda: FW.update(state="checked", latest=os.environ.get("MOCK_FW_LATEST", "v2.2.1"))).start()
                 return self.reply({"ok": True})
             if p == "/api/update/online":
+                if "tag" in q:   # a chosen release (an older one too)
+                    if not re.fullmatch(r"v\d+\.\d+\.\d+", q["tag"][0]):
+                        return self.reply({"ok": False, "reason": "tag"}, 400)
+                    FW.update(latest=q["tag"][0])
                 if not FW["latest"]:
                     return self.reply({"ok": False, "reason": "nocheck"}, 409)
                 def run():
@@ -751,7 +759,8 @@ class Handler(SimpleHTTPRequestHandler):
             path = q.get("path", [""])[0]
             if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
-            if not re.fullmatch(r"/qr_[A-Za-z0-9_-]+\.png", path) or not raw or len(raw) > 160 * 1024:
+            big = path.startswith("/tour_") and path.endswith(".png")   # a tournament's picture: up to 1900 KB
+            if not re.fullmatch(r"/(qr_[A-Za-z0-9_-]+\.png|tour_[A-Za-z0-9_-]+\.(csv|png))", path) or not raw or len(raw) > (1900 if big else 160) * 1024:
                 return self.reply({"ok": False, "reason": "path" if raw else "size"}, 400)
             SD_FILES[path[1:]] = (raw, int(time.time()))
             state["posts"].append([p, {"path": path, "size": len(raw)}])
@@ -767,6 +776,16 @@ class Handler(SimpleHTTPRequestHandler):
             if d.get("token", "") not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
             SYS["crashes"] = 0
+            return self.reply({"ok": True})
+        if p == "/api/tour":   # ?token=, the body is the tournament (as src/http_routes.cpp)
+            q = parse_qs(urlparse(self.path).query)
+            if q.get("token", [""])[0] not in live_sessions():
+                return self.reply({"ok": False, "reason": "login"}, 403)
+            if not raw or len(raw) > 256 * 1024:
+                return self.reply({"ok": False, "reason": "size"}, 413)
+            TOUR.clear()
+            TOUR.update(d or {})
+            broadcast({"type": "tour_changed"})
             return self.reply({"ok": True})
         if p == "/api/notify":
             if "cal" in d:
@@ -1090,7 +1109,12 @@ if __name__ == "__main__":
                 v = 120 + int(15 * ((n * 7 + s * 13) % 10) / 10)
                 if phase < 0.8:
                     v += int(420 * (1 - abs(phase - 0.4) / 0.4))
-                p.append({"pilot": s, "rssi": v, "crossing": v > 350, "signal": True})
+                cr = v > 350
+                c = EDGES.setdefault(s, {"cr": False, "en": 0, "ex": 0})
+                if cr != c["cr"]:   # the gate tones follow these counters (as src/race.cpp)
+                    c["en" if cr else "ex"] = (c["en" if cr else "ex"] + 1) & 0xFFFF
+                    c["cr"] = cr
+                p.append({"pilot": s, "rssi": v, "crossing": cr, "signal": True, "en": c["en"], "ex": c["ex"]})
             loud = time.monotonic() < MIC_LOUD["until"]
             lvl = MIC_LOUD["lvl"] if loud else 36 + (n * 7) % 9
             msg = {"type": "rssi_all", "ts": now_ms(), "p": p}

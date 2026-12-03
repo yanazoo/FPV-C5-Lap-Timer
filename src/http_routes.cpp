@@ -412,14 +412,31 @@ bool sdSecretFile(const String& path) {
 
 // A connection QR image the browser drew: /qr_<a-z0-9_->.png only.
 bool qrImagePath(const String& path) {
-    if (!path.startsWith("/qr_") || !path.endsWith(".png") || path.length() > 40) return false;
-    for (size_t i = 4; i < path.length() - 4; i++) {
+    // The connection QR image, or a tournament's results (tour_*.csv) and
+    // its picture (tour_*.png).
+    bool qr = path.startsWith("/qr_") && path.endsWith(".png");
+    bool tour = path.startsWith("/tour_") && (path.endsWith(".csv") || path.endsWith(".png"));
+    if ((!qr && !tour) || path.length() > 40) return false;
+    for (size_t i = qr ? 4 : 6; i < path.length() - 4; i++) {
         char ch = path[i];
         if (!(isalnum((unsigned char)ch) || ch == '_' || ch == '-')) return false;
     }
     return true;
 }
 const size_t kQrImageMax = 300 * 1024;
+// A tournament's picture: the standings and every heat (under the 2 MB a
+// download can be).
+const size_t kTourImageMax = 1900 * 1024;
+const char* const kTourFile = "/tour.json";   // the tournament (LittleFS)
+const char* const kTourTmp  = "/tour.tmp";    // until the last piece is in
+const size_t kTourMax = 256 * 1024;
+struct TourUp {
+    size_t total, got;
+    int code;
+    const char* why;
+};
+AsyncWebServerRequest* tourUploader = nullptr;   // the save being written (one at a time)
+File tourTmp;
 const char* const kQrUploadTmp = "/qr_upload_tmp.png";   // until the last piece is in
 struct QrUpload {
     size_t total, got;
@@ -556,11 +573,19 @@ void registerHttpRoutes() {
             if (!parseUid(doc["uid"].as<const char*>(), radioUid)) { bad(req, "uid"); return; }
             byUid = true;
         }
+        bool saved;
         {
             Guard g;
             if (id < -1 || id >= rosterCount) { bad(req, "bad id"); return; }
-            if (id == -1) {
+            bool added = id == -1;
+            if (added) {
                 if (rosterCount >= MAX_REGISTERED) { bad(req, "roster full"); return; }
+                // NVS (shared with every setting) can fill before 40 pilots.
+                int nvsFree = nvsFreeEntries();
+                if (nvsFree >= 0 && nvsFree < nvsPilotEntries() + 4) {
+                    req->send(507, "application/json", R"({"ok":false,"reason":"nvsfull"})");
+                    return;
+                }
                 id = rosterCount++;
                 memset(&roster[id], 0, sizeof roster[id]);
                 rosterCal[id] = {DEFAULT_ENTER, DEFAULT_EXIT};
@@ -586,8 +611,10 @@ void registerHttpRoutes() {
             int en = doc["enter"].isNull() ? rosterCal[id].enterRssi : constrain((int)doc["enter"], 0, 1023);
             int ex = doc["exit"].isNull() ? rosterCal[id].exitRssi : constrain((int)doc["exit"], 0, 1023);
             if (en > ex) rosterCal[id].enterRssi = en, rosterCal[id].exitRssi = ex;
-            saveRosterPilot(id);
+            saved = saveRosterPilot(id);
+            if (!saved && added) rosterCount--;   // not in NVS: not registered
         }
+        if (!saved) { req->send(507, "application/json", R"({"ok":false,"reason":"nvsfull"})"); return; }
         applyGateConfig();
         wsActiveUpdate();
         JsonDocument resp;
@@ -818,6 +845,12 @@ void registerHttpRoutes() {
         }
         if (busy) { req->send(409, "application/json", R"({"ok":false,"reason":"race"})"); return; }
         int n = sdRestoreRoster(String(d["path"] | "/pilots.csv"));
+        if (n == -2) {   // NVS full: only some went in (the roster now shows those)
+            applyGateConfig();
+            wsActiveUpdate();
+            req->send(507, "application/json", R"({"ok":false,"reason":"nvsfull"})");
+            return;
+        }
         if (n < 0) { req->send(503, "application/json", R"({"error":"no such backup"})"); return; }
         applyGateConfig();
         wsActiveUpdate();
@@ -917,7 +950,7 @@ void registerHttpRoutes() {
                 String token = req->hasParam("token") ? req->getParam("token")->value() : "";
                 if (!wsTokenValid(token)) n->code = 403, n->why = R"({"ok":false,"reason":"login"})";
                 else if (!qrImagePath(path)) n->code = 400, n->why = R"({"ok":false,"reason":"path"})";
-                else if (!total || total > kQrImageMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
+                else if (!total || total > (path.startsWith("/tour_") && path.endsWith(".png") ? kTourImageMax : kQrImageMax)) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
                 req->_tempObject = n;
             }
             QrUpload* u = reinterpret_cast<QrUpload*>(req->_tempObject);
@@ -1131,6 +1164,61 @@ void registerHttpRoutes() {
         notifyToJson(r.as<JsonObject>());
         sendJson(req, r);
     });
+
+    // The tournament (the web UI runs it; the timer only keeps it, in
+    // LittleFS, so every browser sees the same one and it survives a
+    // restart). Saving: admin only (token), and every browser reloads it.
+    server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        if (!LittleFS.exists(kTourFile)) { req->send(200, "application/json", "{}"); return; }
+        req->send(LittleFS, kTourFile, "application/json");
+    });
+    // POST ?token=: the body is the tournament as JSON ("{}": none). A big
+    // one (40 pilots, many heats) is tens of KB: each piece goes straight
+    // to a temporary file, never parsed or held in memory; one at a time.
+    server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_POST,
+        [](AsyncWebServerRequest* req) {
+            TourUp* u = reinterpret_cast<TourUp*>(req->_tempObject);
+            if (tourUploader == req) tourTmp.close(), tourUploader = nullptr;
+            if (!u) { req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
+            if (u->why) { req->send(u->code, "application/json", u->why); return; }
+            if (u->got != u->total) { LittleFS.remove(kTourTmp); req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
+            bool done;
+            if (u->total <= 2) done = (LittleFS.remove(kTourTmp), !LittleFS.exists(kTourFile) || LittleFS.remove(kTourFile));   // "{}": no tournament
+            else {
+                done = LittleFS.rename(kTourTmp, kTourFile);
+                // A file system that won't rename over an existing file.
+                if (!done && LittleFS.exists(kTourFile)) done = LittleFS.remove(kTourFile) && LittleFS.rename(kTourTmp, kTourFile);
+            }
+            if (!done) { req->send(500, "application/json", R"({"ok":false,"reason":"fs"})"); return; }
+            ok(req);
+            wsText(R"({"type":"tour_changed"})");
+        },
+        nullptr,
+        [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                // malloc: the server free()s _tempObject when the request ends.
+                TourUp* n = reinterpret_cast<TourUp*>(malloc(sizeof(TourUp)));
+                if (!n) return;
+                *n = TourUp{};
+                n->total = total;
+                String token = req->hasParam("token") ? req->getParam("token")->value() : "";
+                if (!wsTokenValid(token)) n->code = 403, n->why = R"({"ok":false,"reason":"login"})";
+                else if (!total || total > kTourMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
+                else if (tourUploader) n->code = 409, n->why = R"({"ok":false,"reason":"busy"})";
+                else if (!(tourTmp = LittleFS.open(kTourTmp, "w"))) n->code = 500, n->why = R"({"ok":false,"reason":"fs"})";
+                else {
+                    tourUploader = req;
+                    // Cut off part way: free the upload for the next one.
+                    req->onDisconnect([req]() { if (tourUploader == req) tourTmp.close(), tourUploader = nullptr; });
+                }
+                req->_tempObject = n;
+            }
+            TourUp* u = reinterpret_cast<TourUp*>(req->_tempObject);
+            if (!u || u->why || index != u->got || tourUploader != req) return;
+            if (tourTmp.write(data, len) != len) { u->code = 500, u->why = R"({"ok":false,"reason":"fs"})"; return; }
+            u->got = index + len;
+            if (u->got == u->total) tourTmp.close();
+        });
 
     // Reload every open page (admins and viewers). Admin only (token).
     onJson("/api/reload-all", [](AsyncWebServerRequest* req, JsonDocument& d) {

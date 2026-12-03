@@ -1,4 +1,5 @@
 #include <Preferences.h>
+#include <nvs.h>
 #include "utf8.h"
 #include "nvs_store.h"
 #include "data_model.h"
@@ -58,13 +59,6 @@ static void sanitizeElrs(ElrsSettings& e) {
     terminate(o.startMsg);
     terminate(o.pilotDoneMsg);
     terminate(o.raceStopMsg);
-    // Text stored cut in the middle of a character: drop the half character.
-    utf8::copy(e.rdBind, e.rdBind, sizeof e.rdBind);
-    utf8::copy(e.eventName, e.eventName, sizeof e.eventName);
-    utf8::copy(o.stageMsg, o.stageMsg, sizeof o.stageMsg);
-    utf8::copy(o.startMsg, o.startMsg, sizeof o.startMsg);
-    utf8::copy(o.pilotDoneMsg, o.pilotDoneMsg, sizeof o.pilotDoneMsg);
-    utf8::copy(o.raceStopMsg, o.raceStopMsg, sizeof o.raceStopMsg);
     for (uint16_t* u : {&o.startUptimeDs, &o.finishUptimeDs, &o.resultsUptimeDs, &o.announceUptimeDs})
         *u = constrain(*u, (uint16_t)1, (uint16_t)600);
     sanitizePos(o.eventName, d.opt.eventName);
@@ -79,31 +73,59 @@ static void sanitizeElrs(ElrsSettings& e) {
 }
 static const uint32_t kElrsVer = 1;   // bump when ElrsSettings' layout changes
 
-static void putPilot(int i) {
+// Each pilot in one record ("q0".."q39", the count in "n"): 6 NVS entries
+// a pilot, so 40 fit (the NVS partition, 20 KB, also holds the WiFi
+// calibration and every other setting). Up to v2.4.x each pilot took three
+// keys ("p" / "c" / "u", the count in "count"), not read any more: either
+// way, the pilots move over through the SD card backup.
+struct PilotRec {
+    PilotRoster p;
+    CalibConfig c;
+    PilotUid    u;
+};
+
+int nvsPilotEntries() { return 6; }
+
+int nvsFreeEntries() {
+    nvs_stats_t st;
+    if (nvs_get_stats(nullptr, &st) != ESP_OK) return -1;
+    return (int)st.available_entries;
+}
+
+static bool putPilot(int i) {
     char key[16];
-    snprintf(key, sizeof key, "p%d", i);
-    prefs.putBytes(key, &roster[i], sizeof roster[i]);
-    snprintf(key, sizeof key, "c%d", i);
-    prefs.putBytes(key, &rosterCal[i], sizeof rosterCal[i]);
-    snprintf(key, sizeof key, "u%d", i);
-    if (rosterUid[i].set) prefs.putBytes(key, rosterUid[i].uid, 6);
-    else if (prefs.isKey(key)) prefs.remove(key);
+    PilotRec r{roster[i], rosterCal[i], rosterUid[i]};
+    snprintf(key, sizeof key, "q%d", i);
+    return prefs.putBytes(key, &r, sizeof r) == sizeof r;
 }
 
-void saveRosterPilot(int i) {
-    if (i < 0 || i >= rosterCount) return;
+bool saveRosterPilot(int i) {
+    if (i < 0 || i >= rosterCount) return false;
     prefs.begin("pilots", false);
-    putPilot(i);
-    prefs.putInt("count", rosterCount);
+    bool ok = putPilot(i);
+    // A new pilot not saved: the count stays (the caller takes it back).
+    if (ok) ok = prefs.putInt("n", rosterCount) == sizeof(int32_t);
     prefs.end();
+    if (!ok) Serial.printf("[NVS] pilot %d not saved: NVS full? (%d entries free)\n", i + 1, nvsFreeEntries());
+    return ok;
 }
 
-void saveRosterAll() {
+bool saveRosterAll() {
     prefs.begin("pilots", false);
     prefs.clear();
-    for (int i = 0; i < rosterCount; i++) putPilot(i);
-    prefs.putInt("count", rosterCount);
+    bool ok = true;
+    int saved = 0;
+    for (int i = 0; i < rosterCount && ok; i++) ok = putPilot(i), saved += ok;
+    // Full: keep the pilots that went in (a later restart shows those).
+    prefs.putInt("n", saved);
     prefs.end();
+    if (!ok) {
+        Serial.printf("[NVS] only %d of %d pilots saved: NVS full\n", saved, rosterCount);
+        rosterCount = saved;   // what a restart would show
+        for (int s = 0; s < MAX_ACTIVE; s++)
+            if (activePilots[s] >= saved) activePilots[s] = -1;
+    }
+    return ok;
 }
 
 void saveActive() {
@@ -158,8 +180,8 @@ void saveStaIp() {
     prefs.end();
 }
 
-// Client network i's NVS keys: the first keeps the keys of the single
-// network older firmware stored.
+// Client network i's NVS keys: "stassid", "stassid1" .. "stassid4" (the
+// same keys as v2.4.0).
 static String staKey(const char* base, int i) { return i ? String(base) + i : String(base); }
 
 void saveNet(uint8_t mode, const String& apS, const String& apP, uint16_t fallbackSec, uint16_t raceHoldSec) {
@@ -179,10 +201,7 @@ void saveNet(uint8_t mode, const String& apS, const String& apP, uint16_t fallba
     prefs.putUChar("stasel", staSel);
     prefs.putUChar("staauto", staAuto);
     prefs.putUChar("apch", apChannel);
-    // "fbwait" (2 bytes, up to 10 min); "fbsec" (1 byte) is what older
-    // firmware stored, kept for going back to it (60 s at most there).
     prefs.putUShort("fbwait", fallbackSec);
-    prefs.putUChar("fbsec", fallbackSec > 60 ? 60 : fallbackSec);
     prefs.putUShort("rhold", raceHoldSec);
     prefs.end();
 }
@@ -216,36 +235,28 @@ static void seedDefaultPilots() {
 }
 
 void loadAll() {
-    // The certificate an earlier build kept for its https:// redirect: gone
-    // with that feature, free its NVS space.
-    prefs.begin("tls", false);
-    if (prefs.isKey("crt")) prefs.clear();
-    prefs.end();
     prefs.begin("pilots", true);
-    // Never saved a roster (a new or erased timer): start with the default
-    // pilots below. A roster emptied by hand has its count (0) and stays empty.
-    bool freshRoster = !prefs.isKey("count");
-    rosterCount = constrain(prefs.getInt("count", 0), 0, MAX_REGISTERED);
+    // No roster in records (a new or erased timer, or one saved by v2.4.x or
+    // before): start with the default pilots below (the old keys go); the
+    // pilots come back from the SD card backup. A roster emptied by hand has
+    // its count (0) and stays empty.
+    bool freshRoster = !prefs.isKey("n");
+    rosterCount = constrain(prefs.getInt("n", 0), 0, MAX_REGISTERED);
     for (int i = 0; i < rosterCount; i++) {
         char key[16];
-        snprintf(key, sizeof key, "p%d", i);
-        if (prefs.getBytes(key, &roster[i], sizeof roster[i]) != sizeof roster[i]) {
-            memset(&roster[i], 0, sizeof roster[i]);
-            snprintf(roster[i].name, sizeof roster[i].name, "Pilot %d", i + 1);
+        PilotRec rec;
+        snprintf(key, sizeof key, "q%d", i);
+        if (prefs.isKey(key) && prefs.getBytes(key, &rec, sizeof rec) == sizeof rec) {
+            roster[i] = rec.p, rosterCal[i] = rec.c, rosterUid[i] = rec.u;
+            roster[i].name[sizeof roster[i].name - 1] = '\0';
+            roster[i].yomi[sizeof roster[i].yomi - 1] = '\0';
+            roster[i].bind[sizeof roster[i].bind - 1] = '\0';
+            continue;
         }
-        roster[i].name[sizeof roster[i].name - 1] = '\0';
-        roster[i].yomi[sizeof roster[i].yomi - 1] = '\0';
-        roster[i].bind[sizeof roster[i].bind - 1] = '\0';
-        // A name stored cut in the middle of a character (older firmware):
-        // drop the half character, or no browser can keep its WebSocket.
-        utf8::copy(roster[i].name, roster[i].name, sizeof roster[i].name);
-        utf8::copy(roster[i].yomi, roster[i].yomi, sizeof roster[i].yomi);
-        utf8::copy(roster[i].bind, roster[i].bind, sizeof roster[i].bind);
-        snprintf(key, sizeof key, "c%d", i);
-        if (prefs.getBytes(key, &rosterCal[i], sizeof rosterCal[i]) != sizeof rosterCal[i])
-            rosterCal[i] = {DEFAULT_ENTER, DEFAULT_EXIT};
-        snprintf(key, sizeof key, "u%d", i);
-        rosterUid[i].set = prefs.isKey(key) && prefs.getBytes(key, rosterUid[i].uid, 6) == 6;
+        memset(&roster[i], 0, sizeof roster[i]);   // a record missing (shouldn't happen)
+        snprintf(roster[i].name, sizeof roster[i].name, "Pilot %d", i + 1);
+        rosterCal[i] = {DEFAULT_ENTER, DEFAULT_EXIT};
+        rosterUid[i] = {};
     }
     prefs.end();
 
@@ -262,9 +273,8 @@ void loadAll() {
     if (prefs.getBytes("s", &st, sizeof st) == sizeof st) settings = st;
     RaceRules rr;
     if (prefs.getBytes("r", &rr, sizeof rr) == sizeof rr) raceRules = rr;
-    // Before the switch, 0 s meant off.
     uint16_t sd = min(prefs.getUShort("sdly", 0), START_DELAY_MAX);
-    startDelayOn = prefs.isKey("sdlyon") ? prefs.getBool("sdlyon", false) : sd > 0;
+    startDelayOn = prefs.getBool("sdlyon", false);
     startDelaySec = sd ? sd : 10;
     assignMode = assignModeValid(prefs.getUChar("amode", ASSIGN_MANUAL));
     vtxAuto = prefs.getBool("avtx", true);
@@ -345,8 +355,7 @@ void loadAll() {
     if (apChannel < AP_CHANNEL_MIN || apChannel > AP_CHANNEL_MAX) apChannel = AP_CHANNEL;
     staSsid = staNets[staSel].ssid;   // netBegin picks again in automatic mode
     staPass = staNets[staSel].pass;
-    netFallbackSec = prefs.isKey("fbwait") ? prefs.getUShort("fbwait", NET_FALLBACK_DEFAULT_S)
-                                           : prefs.getUChar("fbsec", NET_FALLBACK_DEFAULT_S);
+    netFallbackSec = prefs.getUShort("fbwait", NET_FALLBACK_DEFAULT_S);
     netRaceHoldSec = prefs.getUShort("rhold", NET_RACE_HOLD_DEFAULT_S);
     StaIpConfig ipc;
     if (prefs.getBytes("ipcfg", &ipc, sizeof ipc) == sizeof ipc) staIp = ipc;

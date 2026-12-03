@@ -336,7 +336,49 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .modal-actions button{flex:1}
 .lapTable tbody tr.deletable{cursor:pointer}
 .lapTable tbody tr.deletable:hover td{background:rgba(255,255,255,.05)}
-.tab-btn.locked::before{content:'🔒 ';font-size:10px}
+.tab-btn.locked{opacity:.55}
+/* Tournament (life system) */
+.tr-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tr-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--bd);border-radius:999px;font-size:12px;background:var(--sf2);cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500;color:var(--tx);width:auto!important}
+.tr-chip.on{border-color:var(--accent);background:rgba(88,166,255,.15)}
+.tr-chip input{width:14px;height:14px;margin:0}
+.tr-est{font-size:12px;color:var(--muted);background:var(--sf2);border-radius:8px;padding:8px 10px;margin-top:6px}
+.tr-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.tr-head b{font-size:16px}
+.tr-step{font-size:11px;color:var(--muted)}
+.tr-steps{display:flex;gap:4px;margin:6px 0 12px;flex-wrap:wrap}
+.tr-steps span{flex:1;min-width:44px;text-align:center;font-size:11px;padding:4px 0;border-radius:4px;background:var(--sf2);color:var(--muted)}
+.tr-steps span.done{background:rgba(63,185,80,.18);color:var(--ok)}
+.tr-steps span.now{background:var(--accent);color:#fff;font-weight:700}
+.tr-heat{border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--sf)}
+.tr-heat.next{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.tr-heat .h{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px}
+.tr-heat .h b{font-size:14px;white-space:nowrap}
+.tr-heat .h{flex-wrap:wrap}.tr-heat .h .tr-tag{white-space:nowrap}
+.tr-tag{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--sf2);color:var(--muted)}
+.tr-tag.next{background:var(--accent);color:#fff}
+.tr-tag.done{background:rgba(63,185,80,.18);color:var(--ok)}
+.tr-p{display:grid;grid-template-columns:72px 1fr auto auto;gap:6px;align-items:center;font-size:13px;padding:3px 0;border-top:1px solid var(--sf2)}
+.tr-p.ed{cursor:pointer;border-radius:6px}.tr-p.ed:hover{background:var(--sf2)}
+.tr-p.sel{background:rgba(88,166,255,.25);box-shadow:0 0 0 1px var(--accent) inset}
+.tr-tag.warn{background:rgba(227,179,65,.18);color:#e3b341}
+.tr-abs{font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid var(--bd);background:var(--sf2);color:var(--muted);cursor:pointer}
+.tr-abs.on{background:rgba(248,81,73,.2);border-color:var(--err);color:var(--err)}
+.tr-p.absent>span:nth-child(2){text-decoration:line-through;opacity:.6}
+.tr-fix{margin-top:8px;padding:8px;border:1px dashed #e3b341;border-radius:6px}
+.tr-ch{font-family:monospace;font-size:11px;color:var(--muted)}
+.tr-ch.vc{font-size:14px;font-weight:700;color:var(--tx)}
+.tr-adv{font-size:11px;font-weight:700;color:var(--ok)}
+.tr-out{font-size:11px;font-weight:700;color:var(--err)}
+.tr-life{letter-spacing:1px;font-size:12px}
+.tr-hc{font-size:10px;font-weight:700;color:#e3b341;border:1px solid #e3b341;border-radius:4px;padding:0 4px;margin-left:4px}
+.tr-life i{font-style:normal;color:#f85149}.tr-life i.off{color:#30363d}
+.tr-banner{align-items:center;gap:10px;flex-wrap:wrap;background:rgba(88,166,255,.12);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px}
+.tr-banner b{font-size:14px}
+.tr-bt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:24px}
+.tr-bb{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:6px}
+.tr-bb button{font-size:12px;padding:3px 4px;line-height:1.35;min-height:0;white-space:nowrap}.tr-bb button:disabled{opacity:.4}
+@media(max-width:600px){.tr-bb{grid-template-columns:repeat(2,1fr)}}   /* needs a login: dimmed (no icon, so the tabs stay on one line) */
 
 @media(max-width:900px){.calib-grid{grid-template-columns:1fr 1fr}}
 /* Race cards: 8 across on wide PC windows, 4 across on phones held sideways
@@ -430,8 +472,10 @@ input,select,button{max-width:100%}
 .unit{flex-shrink:1;white-space:normal}
 @media(max-width:520px){
   .header-inner{width:100%}
-  .tab-bar{width:100%;flex-wrap:wrap}
-  .tab-btn{padding:6px 4px}
+  /* One line of tabs: no icons, no wrapping (sideways scroll only if a very narrow screen needs it). */
+  .tab-bar{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .tab-bar::-webkit-scrollbar{display:none}
+  .tab-btn{flex:1 0 auto;padding:6px 6px;font-size:13px}
   .rate-row{grid-template-columns:repeat(4,1fr)}
   .kv{flex-wrap:wrap;gap:2px 8px}
   .kv b{text-align:right;margin-left:auto}
@@ -456,11 +500,12 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     </div>
     <span id="statusMsg"></span>
     <nav class="tab-bar">
-      <button class="tab-btn active" onclick="switchTab('race')">🏁 レース</button>
-      <button class="tab-btn"        onclick="switchTab('config')">⚙️ 設定</button>
-      <button class="tab-btn"        onclick="switchTab('calib')">📡 キャリブ</button>
-      <button class="tab-btn"        onclick="switchTab('sd')">💾 SD</button>
-      <button id="authBtn" class="tab-btn" onclick="onAuthBtn()">🔒 ログイン</button>
+      <button class="tab-btn active" onclick="switchTab('race')">Race</button>
+      <button class="tab-btn"        onclick="switchTab('tour')">大会</button>
+      <button class="tab-btn"        onclick="switchTab('config')">設定</button>
+      <button class="tab-btn"        onclick="switchTab('calib')">Calib</button>
+      <button class="tab-btn"        onclick="switchTab('sd')">SD</button>
+      <button id="authBtn" class="tab-btn" onclick="onAuthBtn()">Login</button>
     </nav>
   </div>
 </header>
@@ -469,13 +514,14 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 
 <!-- ═══════════════════════════ RACE ═══════════════════════════ -->
 <section id="pane-race" class="tab-pane active">
+  <div id="tourBanner" class="tr-banner" style="display:none"></div>
   <div class="race-controls">
     <div id="waitLabel">レーススタートまで</div>
     <div id="timer">00:00</div>
     <div class="race-buttons">
       <button id="btnStart" onclick="startRace()" class="btn-success">▶ スタート</button>
       <button id="btnStop"  onclick="stopRace()"  class="btn-danger" disabled>■ ストップ</button>
-      <button id="btnClear" onclick="clearAllLaps()" class="btn-secondary">クリア</button>
+      <button id="btnClear" onclick="raceClearBtn()" class="btn-secondary">クリア</button>
       <button id="btnVoiceTest" onclick="testVoice()" class="btn-secondary">音声テスト</button>
     </div>
   </div>
@@ -486,6 +532,9 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   <div class="pilot-race-grid" id="pilotGrid"></div>
   <div id="noPilotsMsg" style="display:none;padding:24px;text-align:center;color:var(--muted);font-size:13px">使用中のチャネルがありません。設定タブでパイロットに VTX チャンネルを設定し、Ch に割り当ててください。</div>
 </section>
+
+<!-- ═══════════════════════════ TOURNAMENT ════════════════════════ -->
+<section id="pane-tour" class="tab-pane"><div id="tourBody"></div></section>
 
 <!-- ═══════════════════════════ CONFIG ════════════════════════ -->
 <section id="pane-config" class="tab-pane">
@@ -917,6 +966,14 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button onclick="fwCheck()" class="btn-secondary" id="fwCheckBtn">🔍 最新版を確認</button>
       <button onclick="fwOnline()" class="btn-success" id="fwOnlineBtn" style="display:none">⬇️ ネットから更新</button>
+      <button onclick="fwPickOpen()" class="btn-secondary" id="fwPickBtn">↩️ 前の版に戻す</button>
+    </div>
+    <div id="fwPickBox" style="display:none;margin-top:8px">
+      <div class="config-row" style="gap:8px"><label style="width:110px">書き込む版</label>
+        <select id="fwPick" style="flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"></select>
+        <input type="text" id="fwPickTag" placeholder="例：v2.4.0" style="display:none;flex:1;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"></div>
+      <div style="display:flex;justify-content:flex-end"><button onclick="fwPickWrite()" class="btn-success">⬇️ この版を書き込む</button></div>
+      <p class="section-desc" style="margin:4px 0 0;font-size:11px">今の版の 5 つ前まで選べます（v2.2.1 以降）。</p>
     </div>
     <div style="font-size:13px;font-weight:600;margin:12px 0 4px">ファイルから（リリースの zip の中のファイル）</div>
     <div class="pf-row" style="font-size:12px;gap:6px;flex-wrap:wrap"><span style="min-width:110px">firmware.bin</span><input type="file" id="fwFile" accept=".bin"></div>
@@ -1010,8 +1067,21 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   <div class="card" id="resDetail" style="display:none"></div>
   <div class="card" id="resPilots" style="display:none"></div>
 
+  <!-- Tournaments saved on the card (the tournament tab's "SD に保存"). -->
   <div class="card">
-    <div class="res-head"><b>📁 ファイル</b></div>
+    <div class="res-head"><b>🏆 大会結果</b><span id="tourFilesCount" class="res-muted"></span></div>
+    <div id="tourFilesList"><p class="res-muted">「🔄 更新」を押してください</p></div>
+  </div>
+  <div class="card" id="tourFileDetail" style="display:none"></div>
+
+  <div class="card">
+    <div class="res-head"><b>📁 ファイル</b><span id="sdFileCount" class="res-muted"></span></div>
+    <div style="display:flex;gap:6px;margin:6px 0 8px;flex-wrap:wrap">
+      <input type="search" id="sdFileQ" placeholder="🔍 名前・日付で検索（tour、1203…）" oninput="renderSdFileList()" style="flex:1;min-width:160px;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
+      <select id="sdFileSort" onchange="renderSdFileList()" style="background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
+        <option value="new">新しい順</option><option value="old">古い順</option><option value="name">名前順</option>
+      </select>
+    </div>
     <div id="sdFileListWrap">
       <p style="color:var(--muted);font-size:12px">「🔄 更新」を押してください</p>
     </div>
@@ -1027,7 +1097,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 </section>
 
 </main>
-<footer><p>FPV C5 Lap Timer — FPVGate C5MK + ELRS OSD — MAX 20 pilots</p></footer>
+<footer><p>FPV C5 Lap Timer — FPVGate C5MK + ELRS OSD — MAX 40 pilots</p></footer>
 
 <!-- ═══════════════════════════ LOGIN MODAL ═══════════════════════ -->
 <!-- The race's RSSI record of one pilot ("RSSI" on a race card): count again -->
@@ -1118,6 +1188,18 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 </div>
 
 <!-- Format the SD card: every file goes, so ask for the password again. -->
+<div id="tourClearModal" class="modal-overlay" onclick="if(event.target===this)closeTourClear()">
+  <div class="modal-box" style="max-width:360px">
+    <h3>🏆 大会のヒート中です</h3>
+    <p id="tcHeat" style="color:var(--tx);font-size:13px"></p>
+    <div id="tcRows" class="tr-step" style="line-height:1.7;margin-bottom:6px"></div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <button onclick="tourClearNext()" class="btn-success">✓ 結果を取り込んで次のヒートへ</button>
+      <button onclick="tourClearRedo()" class="btn-secondary">🔁 クリアしてこのヒートをやり直す</button>
+      <button onclick="closeTourClear()" class="btn-secondary">キャンセル</button>
+    </div>
+  </div>
+</div>
 <div id="sdEraseModal" class="modal-overlay" onclick="if(event.target===this)closeSdErase()">
   <div class="modal-box" style="border-color:var(--err)">
     <h3 style="color:var(--err)">🧹 SDカードのフォーマット</h3>
@@ -1189,7 +1271,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 // The timer's own page is built with these scripts inline instead
 // (tools/webui_build.py): one request for the whole page.
 (function(){
-  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','ws'];
+  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','tour','ws'];
   function load(i,tries){
     if(i>=files.length)return;
     var s=document.createElement('script');

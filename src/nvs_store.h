@@ -2,8 +2,12 @@
 #include <Arduino.h>
 
 void loadAll();                 // roster, active slots, settings, ELRS, auth, AP
-void saveRosterPilot(int i);
-void saveRosterAll();           // after a delete or restore (rewrites every pilot)
+// false: NVS is full (the pilot is not saved).
+bool saveRosterPilot(int i);
+bool saveRosterAll();           // after a delete or restore (rewrites every pilot)
+// NVS entries free for new data (-1: unknown), and what one more pilot takes.
+int  nvsFreeEntries();
+int  nvsPilotEntries();
 void saveActive();
 void saveSettings();
 void saveElrs();

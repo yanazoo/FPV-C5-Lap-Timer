@@ -237,6 +237,18 @@ void updateTask(void*) {
     vTaskDelete(nullptr);
 }
 
+// "v1.2.3": a release tag, nothing that could leave the releases' path.
+bool tagValid(const String& t) {
+    if (t.length() < 6 || t.length() >= sizeof latest || t[0] != 'v') return false;
+    int dots = 0;
+    for (size_t i = 1; i < t.length(); i++) {
+        char c = t[i];
+        if (c == '.') { if (t[i - 1] == '.' || i == 1) return false; dots++; }
+        else if (c < '0' || c > '9') return false;
+    }
+    return dots == 2 && t[t.length() - 1] != '.';
+}
+
 bool startTask(TaskFunction_t fn, const char* name) {
     if (taskRunning) return false;
     taskRunning = true;
@@ -332,10 +344,20 @@ void fwUpdateRoutes() {
         if (!startTask(checkTask, "fwcheck")) { setState(kFailed, "開始できませんでした"); req->send(409, "application/json", R"({"ok":false,"reason":"busy"})"); return; }
         req->send(200, "application/json", R"({"ok":true})");
     });
-    // Download and write the release the check found, then restart.
+    // Download and write the release the check found, or the one asked for
+    // (&tag=vX.Y.Z: any release with the online-update files, older ones
+    // too, to go back to), then restart.
     server.on(AsyncURIMatcher::exact("/api/update/online"), HTTP_POST, [](AsyncWebServerRequest* req) {
         if (const char* why = refusal(req)) { req->send(409, "application/json", why); return; }
         if (!online()) { req->send(409, "application/json", R"({"ok":false,"reason":"offline"})"); return; }
+        if (req->hasParam("tag")) {
+            String t = req->getParam("tag")->value();
+            if (!tagValid(t)) { req->send(400, "application/json", R"({"ok":false,"reason":"tag"})"); return; }
+            if (taskRunning) { req->send(409, "application/json", R"({"ok":false,"reason":"busy"})"); return; }
+            portENTER_CRITICAL(&mux);
+            strlcpy(latest, t.c_str(), sizeof latest);
+            portEXIT_CRITICAL(&mux);
+        }
         portENTER_CRITICAL(&mux);
         bool have = latest[0];
         portEXIT_CRITICAL(&mux);

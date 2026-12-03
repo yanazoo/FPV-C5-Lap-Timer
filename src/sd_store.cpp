@@ -346,9 +346,9 @@ int sdRestoreRoster(const String& path) {
         rosterUid[id] = {};
         if (u.length() && parseUid(u.c_str(), rosterUid[id].uid)) rosterUid[id].set = true;
     }
-    saveRosterAll();
+    bool ok = saveRosterAll();
     saveActive();
-    return rosterCount;
+    return ok ? rosterCount : -2;   // -2: NVS full, not every pilot saved
 }
 
 String sdListJson() {

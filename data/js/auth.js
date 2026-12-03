@@ -79,14 +79,15 @@ function dropAuth(){
 function applyAuthState(){
   document.body.classList.toggle('viewer',!isAuthed);
   var ab=document.getElementById('authBtn');
-  if(ab)ab.textContent=isAuthed?'🔓 ログアウト':'🔒 ログイン';
+  if(ab)ab.textContent=isAuthed?'Logout':'Login';
   if(typeof setBtns==='function')setBtns(raceRunning);
+  if(typeof renderTour==='function'){renderTour();renderTourBanner();}
   ['btnStart','btnStop','btnClear'].forEach(function(id){
     var b=document.getElementById(id);if(b)b.title=isAuthed?'':'管理者ログインが必要です';
   });
   document.querySelectorAll('.tab-btn').forEach(function(b,i){
-    var name=['race','config','calib','sd'][i];
-    if(name===undefined||name==='race')return;
+    var name=['race','tour','config','calib','sd'][i];
+    if(name===undefined||name==='race'||name==='tour')return;
     b.classList.toggle('locked',!isAuthed);
   });
 }

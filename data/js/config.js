@@ -33,7 +33,7 @@ function dupFreqSlots(){
 function renderRoster(){
   var filter=(document.getElementById('searchInput').value||'').toLowerCase().trim();
   var list=document.getElementById('rosterList');
-  document.getElementById('rosterCountBadge').textContent='('+rosterData.length+'/20)';
+  document.getElementById('rosterCountBadge').textContent='('+rosterData.length+'/40)';
 
   var filtered=rosterData.filter(function(r){
     if(!filter)return true;
@@ -177,6 +177,7 @@ async function fixVtx(id,mhz){
   try{
     var res=await fetch('/api/pilots',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id:id,name:r.name,yomi:r.yomi||'',freq:mhz,bind:r.bind||'',osd:r.osd!==false})});
+    if(res.status===507){toast(NVS_FULL,6000);return;}
     if(!res.ok)throw 0;
     toast('✓ '+r.name+' の VTX を '+freqLabel(mhz)+' にしました');loadRoster();
   }catch(e){toast('⚠️ 保存エラー');}
@@ -318,6 +319,8 @@ function checkAddUid(){
 }
 document.addEventListener('input',function(e){if(addCand&&e.target&&(e.target.id==='addName'||e.target.id==='addBind'))checkAddUid();});
 
+// The timer's NVS (settings memory) can fill before 40 pilots.
+var NVS_FULL='⚠️ タイマーの記憶領域がいっぱいで保存できませんでした（使わないパイロットを削除してください）';
 async function submitAdd(){
   var p=readPilotForm('add');
   // A radio from the list, "UID" ticked and nothing typed: its own UID.
@@ -328,6 +331,7 @@ async function submitAdd(){
   try{
     var r=await fetch('/api/pilots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
     if(r.status===409&&byUid){toast('⚠️ 送信機 '+addCand.tag+' の電波が消えました。送信機の電源を入れて、もう一度試してください',5000);return;}
+    if(r.status===507){toast(NVS_FULL,6000);return;}
     if(!r.ok){toast('⚠️ 登録エラー');return;}
     var body=await r.json();
     // Put a new pilot straight into the first free channel.
@@ -346,6 +350,7 @@ async function submitEdit(id){
   p.id=id;
   try{
     var r=await fetch('/api/pilots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
+    if(r.status===507){toast(NVS_FULL,6000);return;}
     if(!r.ok){toast('⚠️ 更新エラー');return;}
     editingRosterId=null;await loadRoster();applyActiveToSlots();buildRaceCards();buildCalibCards();toast('✓ 更新しました');
   }catch(e){toast('⚠️ 接続エラー');}
@@ -721,6 +726,7 @@ async function sdRestore(){
   try{
     var r=await fetch('/api/sd/pilots/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:path})});
     if(r.status===409){toast('⚠️ レースをクリアしてから復元してください（ラップが残っています）',5000);return;}
+    if(r.status===507){toast('⚠️ タイマーの記憶領域がいっぱいで、途中までしか復元できませんでした（入った分を表示します）',7000);await loadActive();await loadRoster();applyActiveToSlots();buildRaceCards();buildCalibCards();return;}
     if(!r.ok){toast('⚠️ 復元できませんでした');return;}
     var j=await r.json();
     await loadActive();await loadRoster();applyActiveToSlots();buildRaceCards();buildCalibCards();
@@ -970,7 +976,7 @@ function postStartDelay(n){
 var fwPoll=null;
 var FW_REASON={login:'ログインし直してください',race:'レース中・ラップが残っている間は更新できません（クリアしてください）',
   busy:'ほかの更新が動いています',offline:'インターネットにつながっていません（クライアントモードでルーターに接続してください）',
-  nocheck:'先に「最新版を確認」を押してください',part:'ファイルの種類が違います',empty:'ファイルが空です',
+  nocheck:'先に「最新版を確認」を押してください',tag:'版の書き方が違います（例：v2.4.0）',part:'ファイルの種類が違います',empty:'ファイルが空です',
   notfirmware:'firmware.bin ではないようです',size:'ファイルが大きすぎます',write:'書き込みに失敗しました',verify:'書き込んだ内容の確認に失敗しました'};
 function fwSay(t,col){var e=document.getElementById('fwStatus');if(e){e.textContent=t;e.style.color=col||'';}}
 async function loadFwInfo(){
@@ -1006,7 +1012,7 @@ async function fwCheck(){
 async function fwOnline(){
   clearInterval(fwPoll);
   var s=await loadFwInfo();if(!s)return;
-  if(!confirm(s.latest+' に更新します。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。'))return;
+  if(!confirm(s.latest+' に更新します。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。'+fwTourNote()))return;
   try{
     await fwPost('/api/update/online');
     fwPoll=setInterval(async function(){
@@ -1017,10 +1023,62 @@ async function fwOnline(){
     },1000);
   }catch(e){fwSay('⚠ '+e,'var(--warn)');}
 }
+// Any release (an older one too, to go back): the list from GitHub (this
+// browser needs the internet; else type the version), written by the timer.
+var FW_MIN=[2,2,1];   // the first release with the online-update files
+var FW_BACK=5;        // how many releases back the list goes
+function fwVerNum(t){var m=/^v(\d+)\.(\d+)\.(\d+)$/.exec(t||'');return m?[+m[1],+m[2],+m[3]]:null;}
+function fwCmp(a,b){for(var i=0;i<3;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;}
+async function fwPickOpen(){
+  var box=document.getElementById('fwPickBox'),sel=document.getElementById('fwPick'),tag=document.getElementById('fwPickTag');
+  box.style.display='';
+  var s=await loadFwInfo(),cur=s?s.version:'';
+  try{
+    var r=await fetch('https://api.github.com/repos/yanazoo/FPV-C5-Lap-Timer/releases?per_page=60');
+    if(!r.ok)throw 0;
+    var cv=fwVerNum(cur);
+    // The 5 releases before this one (newest first); a newer one comes from "最新版を確認".
+    var list=(await r.json()).filter(x=>!x.draft&&!x.prerelease&&fwVerNum(x.tag_name)&&fwCmp(fwVerNum(x.tag_name),FW_MIN)>=0&&(!cv||fwCmp(fwVerNum(x.tag_name),cv)<0))
+      .map(x=>x.tag_name).sort((a,b)=>fwCmp(fwVerNum(b),fwVerNum(a))).slice(0,FW_BACK);
+    if(!list.length){box.style.display='none';fwSay('戻せる前の版がありません','var(--warn)');return;}
+    sel.innerHTML=list.map((t,i)=>'<option value="'+t+'">'+t+'（'+(i+1)+' つ前）</option>').join('');
+    sel.selectedIndex=0;
+    sel.style.display='';tag.style.display='none';fwSay('');
+  }catch(e){
+    sel.style.display='none';tag.style.display='';
+    fwSay('版の一覧を読めませんでした（このスマホ・PC がインターネットにつながっていないなど）。書き込む版を入力してください（例：v2.4.0）。','var(--warn)');
+  }
+}
+async function fwPickWrite(){
+  var sel=document.getElementById('fwPick'),tag=(sel.style.display==='none'?document.getElementById('fwPickTag').value:sel.value).trim();
+  var v=fwVerNum(tag);
+  if(!v){fwSay('版は v2.4.0 のように入れてください','var(--warn)');return;}
+  if(fwCmp(v,FW_MIN)<0){fwSay('ネットから書き込めるのは v2.2.1 以降です。それより前は Web 書き込みページで書き込んでください','var(--warn)');return;}
+  var s=await loadFwInfo();if(!s)return;
+  var cv=fwVerNum(s.version),older=cv&&fwCmp(v,cv)<0;
+  if(cv&&!older){fwSay('今の版（'+s.version+'）より前の版を入れてください。新しい版へは「最新版を確認」から更新します','var(--warn)');return;}
+  var msg=tag+' を書き込みます。書き込みに 1〜2 分かかり、終わると再起動します。途中で電源を切らないでください。';
+  if(older)msg+='\n\n前の版に戻します。新しい版で足した機能と設定は使えなくなります（設定は残るので、また新しい版にすれば戻ります）。'
+    +(fwCmp(v,[3,0,0])<0?'\n今までの情報は SD 保存でバックアップしてからバージョンを変えてください（SD カードがない場合、パイロット情報は消えます）。大会の記録も使えません。':'');
+  if(!confirm(msg+fwTourNote()))return;
+  clearInterval(fwPoll);
+  document.getElementById('fwOnlineBtn').style.display='none';
+  try{
+    await fwPost('/api/update/online?tag='+encodeURIComponent(tag));
+    fwPoll=setInterval(async function(){
+      var t;try{t=await (await fetch('/api/update')).json();}catch(e){clearInterval(fwPoll);fwSay('再起動しています…（しばらくすると画面が開き直します）');return;}
+      if(t.state==='failed'){clearInterval(fwPoll);fwSay('⚠ '+t.error,'var(--warn)');return;}
+      if(t.state==='done'){clearInterval(fwPoll);fwSay('✓ 書き込みました。再起動しています…（しばらくすると画面が開き直します）','var(--ok)');return;}
+      fwSay(tag+'：'+(t.phase===1?'ファーム':'Web 画面')+'を書き込んでいます… '+t.pct+'%');
+    },1000);
+  }catch(e){fwSay('⚠ '+e,'var(--warn)');}
+}
+// The web UI's flash (LittleFS) is written over: the tournament kept there goes too.
+function fwTourNote(){return typeof tour!=='undefined'&&tour?'\n\n大会タブの記録は消えます（終わった大会は先に「SD に保存」できます）。':'';}
 async function fwUpload(){
   var fw=document.getElementById('fwFile').files[0],fs=document.getElementById('fsFile').files[0];
   if(!fw&&!fs){fwSay('ファイルを選んでください','var(--warn)');return;}
-  if(!confirm('選んだファイルを書き込みます。終わると再起動します。途中で電源を切らないでください。'))return;
+  if(!confirm('選んだファイルを書き込みます。終わると再起動します。途中で電源を切らないでください。'+(fs?fwTourNote():'')))return;
   clearInterval(fwPoll);
   try{
     // The web UI first (the page stays on screen), the firmware last; restart after the last one.

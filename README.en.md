@@ -12,7 +12,7 @@
 
 - **One receiver times up to 8 quads at the same time** (8 channels; each quad is told apart by its VTX frequency).
 - Nothing goes on the quads, so **8 pilots can race with the quads they already fly**: no transponders or beacons to fit.
-- **Register up to 20 pilots** and assign 8 of them to the channels for each race.
+- **Register up to 40 pilots** and assign 8 of them to the channels for each race.
 - Laps and positions for all 8 show live **in the web UI, in voice announcements and on each pilot's HDZero goggles (OSD)**.
 
 An FPV drone lap timer. No transponder on the
@@ -424,7 +424,7 @@ default is manual.
 - Between races, a channel freed by hand ("未割当", "全チャンネル解除") also goes to
   a waiting pilot.
 - Tip: the next group keeps their quads off until the current group has
-  powered down; then they come in in order. Up to 20 pilots can be registered.
+  powered down; then they come in in order. Up to 40 pilots can be registered.
 
 **Unregistered radios**: radios heard that are not on the roster (nor the race
 director's) are listed under "📡 未登録の送信機" for a minute after they were
@@ -464,6 +464,30 @@ bridge from elrs-netpack **v2.11+** (UART or through the netpack); ELRS OSD on
 in the timer's settings. With Telemetry on, the TX backpack sends the TX's
 link statistics (LQ) by ESP-NOW to its own bind-phrase address; the bridge
 listens for them and tells the timer which pilots are linked.
+
+### 🏆 Tournament (lives)
+
+The "大会" tab runs qualifying and the main event for you. Every pilot has
+**lives**: not finishing in the top places of a heat costs one, at 0 the
+pilot is out (1 life = single, 2 = double, 3 = triple elimination).
+
+1. **Create**: name, pilots (up to 40), lives, pilots per heat (2–8), how
+   many go through, qualifying rounds (none to 3), the qualifying rule
+   (laps then total time / best lap / best 3 consecutive laps) and the heat
+   format (3–5 laps, or laps in 2 or 3 minutes). It estimates the heats and
+   the time.
+2. **Qualifying** splits everyone into heats (pilots on the same frequency
+   kept apart where possible) and seeds them.
+3. **Main event**: each round puts pilots with the same lives together, by
+   seed; with one heat's worth left, they fly the final.
+4. **A heat**: "このヒートを開始" puts its pilots on the Race tab (and sets
+   the laps), then start, stop and "結果を取り込む" takes the finishing order
+   into the tournament and clears the race. The last one can be undone.
+5. **Final standings**: the final's order, then the others by how late they
+   went out. "SD に保存" writes `tour_YYYYMMDD_HHMM.csv`.
+
+The tournament is kept on the timer: every browser sees it, it survives a
+restart, and spectators can watch the tab too.
 
 ### Goggle OSD
 
