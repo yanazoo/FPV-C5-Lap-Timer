@@ -174,6 +174,31 @@ function tFinish(finalOrder){
   tour.final=finalOrder.concat(rest);
   tour.stage='done';tour.cur=null;
 }
+// Why a pilot is in that place: their final result, or the round they went
+// out in (and, when that ties, the wins and the seed), with that heat's laps.
+var TOUR_ORDER='決勝の着順（周回数 → トータルタイム → ベストラップ）→ 敗退が遅い順 → 勝ち数が多い順 → シード順';
+function tWhy(id){
+  var find=ri=>{var r=tour.rounds[ri];for(var hi=0;hi<r.heats.length;hi++){var h=r.heats[hi],i=(h.res||[]).findIndex(x=>x.id===id);if(i>=0)return {r:r,h:h,hi:hi,i:i,x:h.res[i]};}return null;};
+  var res=(f,pre)=>{var x=f.x;return pre+(x.abs?'欠場':(f.h.bye||x.bye)?'不戦勝':(f.i+1)+' 位・'+x.laps+' 周'+(x.laps?' '+fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''));};
+  var last=tour.rounds.length-1,o=tour.out[id];
+  if(tour.rounds[last].kind==='final'&&!o){var f=find(last);if(f)return {t:res(f,'決勝 '),lt:f.x.lt||[],best:f.x.best};}
+  if(!o)return {t:'最後まで残った（ライフ '+(tour.lives[id]||0)+'）',lt:[],best:0};
+  var f=find(o-1),same=tour.seed.filter(x=>x!==id&&tour.out[x]===o),t=tRoundName(tour.rounds[o-1]).replace(/^R(\d+)$/,'ラウンド $1')+' で敗退';
+  if(same.length)t+='・勝ち '+(tour.wins[id]||0);
+  if(same.some(x=>(tour.wins[x]||0)===(tour.wins[id]||0)))t+='・シード '+(tour.seed.indexOf(id)+1);
+  if(f)t+='（'+res(f,(f.r.kind==='final'?'決勝':'ヒート '+(f.hi+1))+'：')+'）';
+  return {t:t,lt:f?f.x.lt||[]:[],best:f?f.x.best:0};
+}
+// The final standings with why (both tabs). rows: {name (html), wins, losses, why, lt, best}
+function tStandHtml(rows){
+  var medal=['#e3b341','#c0c8d2','#d08a4c'];
+  return '<div class="tr-step" style="margin:6px 0">順位の決め方：'+TOUR_ORDER+'。行をタップでラップ</div>'
+    +'<div class="res-wrap"><table class="res-table"><tr><th class="l">順位</th><th class="l">パイロット・決め手</th><th style="white-space:nowrap">勝ち</th><th style="white-space:nowrap">負け</th></tr>'
+    +rows.map((p,i)=>'<tr'+(p.lt&&p.lt.length?' style="cursor:pointer" onclick="var n=this.nextElementSibling;n.style.display=n.style.display?\'\':\'none\'"':'')+'><td class="l" style="font-weight:800;white-space:nowrap;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td>'
+      +'<td class="l">'+p.name+(p.why?'<div class="tr-step" style="white-space:normal;margin-top:2px">'+esc(p.why)+(p.lt&&p.lt.length?' ▸':'')+'</div>':'')+'</td><td>'+p.wins+'</td><td>'+p.losses+'</td></tr>'
+      +(p.lt&&p.lt.length?'<tr style="display:none"><td></td><td class="l" colspan="3"><div class="tr-step" style="line-height:1.7">'+p.lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===p.best?' 🏁':'')).join('<br>')+'</div></td></tr>':'')).join('')
+    +'</table></div>';
+}
 // Takes the heat's result (rows sorted) into the tournament.
 function tRecord(ri,hi,rows){
   var r=tour.rounds[ri],h=r.heats[hi];
@@ -321,7 +346,7 @@ async function tourSaveSd(){
   var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
   var hn=tHcList();
   var csv='﻿大会,'+q(tour.name)+'\n設定,'+q(tCfgText()+(hn.length?'（ハンデ：'+hn.join('、')+'）':'')+'・予選 '+(tour.cfg.quals?tour.cfg.quals+' 回（'+TOUR_RULES[tour.cfg.rule]+'）':'なし'))+'\n\n'
-    +'順位,パイロット,勝ち,負け,ライフ\n'+tour.final.map((id,i)=>[i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0].join(',')).join('\n')+'\n';
+    +'順位,パイロット,勝ち,負け,ライフ,決め手,ラップ_ms,最速_ms\n'+tour.final.map((id,i)=>{var w=tWhy(id);return [i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0,q(w.t),w.lt.join(' '),w.best||0].join(',');}).join('\n')+'\n';
   csv+='\nラウンド,ヒート,着順,パイロット,周回,トータル_ms,最速_ms,判定,ラップ_ms\n';
   tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>{(h.res||[]).forEach((x,i)=>{
     var mk=tMark(r,h,x,i);
@@ -446,11 +471,8 @@ function tProgressHtml(){
   return h;
 }
 function tFinalHtml(){
-  var medal=['#e3b341','#c0c8d2','#d08a4c'];
   var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b><span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tSteps()
-    +'<div class="res-wrap"><table class="res-table res-nowrap"><tr><th class="l">順位</th><th class="l">パイロット</th><th>勝ち</th><th>負け</th></tr>'
-    +tour.final.map((id,i)=>'<tr><td class="l" style="font-weight:800;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td><td class="l">'+tDot(id)+esc(tName(id))+tHc(id)+'</td><td>'+(tour.wins[id]||0)+'</td><td>'+(tour.losses[id]||0)+'</td></tr>').join('')
-    +'</table></div>';
+    +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best};}));
   if(isAuthed)h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 SD に保存</button><button class="btn-secondary" onclick="tourQuit()">新しい大会</button></div>';
   return h+'</div>';
 }
@@ -663,7 +685,7 @@ function tParseCsv(text,name){
     if(r[0]==='設定'){t.cfg=r[1]||'';return;}
     if(r[0]==='順位'){sec='st';return;}
     if(r[0]==='ラウンド'){sec='h';return;}
-    if(sec==='st')t.standings.push({name:r[1]||'',wins:+r[2]||0,losses:+r[3]||0});
+    if(sec==='st')t.standings.push({name:r[1]||'',wins:+r[2]||0,losses:+r[3]||0,why:r[5]||'',lt:(r[6]||'').split(' ').filter(Boolean).map(Number),best:+r[7]||0});
     else if(sec==='h'){
       var rd=byRound[r[0]];if(!rd){rd=byRound[r[0]]={name:r[0],heats:[]};t.rounds.push(rd);}
       var hi=(+r[1]||1)-1;(rd.heats[hi]=rd.heats[hi]||[]).push({name:r[3]||'',laps:+r[4]||0,total:+r[5]||0,best:+r[6]||0,mark:r[7]||'',lt:(r[8]||'').split(' ').filter(Boolean).map(Number)});
@@ -710,15 +732,13 @@ async function openTourFile(name){
     box.innerHTML='<p class="res-muted">読み込み中…</p>';
     try{await tourPastFetch(name);}catch(e){box.innerHTML='<p class="res-muted">⚠ 読み込めませんでした</p>';return;}
   }
-  var t=tourPast[name],medal=['#e3b341','#c0c8d2','#d08a4c'];
+  var t=tourPast[name];
   var h='<div class="res-head" style="flex-wrap:wrap;gap:6px"><b>🏆 '+esc(t.name||'大会')+'</b><span class="res-muted">'+esc(t.when)+'</span><span style="flex:1"></span>'
     +'<button class="btn-secondary res-btn" onclick="downloadSdFile(\'/'+name+'\')">⬇ CSV</button>'
     +'<button class="btn-secondary res-btn" onclick="closeTourFile()">✕</button></div>'
     +(t.cfg?'<div class="res-muted">'+esc(t.cfg)+'</div>':'')
     +'<div class="res-head" style="margin:12px 0 6px"><b>最終順位</b><span class="res-muted">'+t.standings.length+' 人・'+t.heatCount+' ヒート</span></div>'
-    +'<div class="res-wrap"><table class="res-table res-nowrap"><tr><th class="l">順位</th><th class="l">パイロット</th><th>勝ち</th><th>負け</th></tr>'
-    +t.standings.map((p,i)=>'<tr><td class="l" style="font-weight:800;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td><td class="l">'+esc(p.name)+'</td><td>'+p.wins+'</td><td>'+p.losses+'</td></tr>').join('')
-    +'</table></div>';
+    +tStandHtml(t.standings.map(p=>({name:esc(p.name),wins:p.wins,losses:p.losses,why:p.why,lt:p.lt,best:p.best})));
   if(t.rounds.length)h+='<div class="res-head" style="margin:14px 0 6px"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">行をタップでラップ</span></div><div id="tpRounds"></div>';
   box.innerHTML=h;
   if(t.rounds.length){if(!(tourPastRound>=0&&tourPastRound<t.rounds.length))tourPastRound=0;renderTourPastRound();}
