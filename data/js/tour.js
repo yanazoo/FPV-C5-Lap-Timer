@@ -805,6 +805,8 @@ function tImgModel(sdName){
     standings:tour.final.map(id=>{var w=tWhy(id);return {name:tName(id),hc:tHcOf(id),why:w.t,lives:tour.lives[id]||0,start:tStartLives(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0};}),
     rounds:tLivePast().rounds};
 }
+// a lap for the picture: seconds under a minute (8.393), else 1:02.345
+function tImgLap(ms){return ms<60000?(ms/1000).toFixed(3):fmt(ms);}
 function tImgFit(g,s,w){s=String(s);if(g.measureText(s).width<=w)return s;while(s.length&&g.measureText(s+'…').width>w)s=s.slice(0,-1);return s+'…';}
 // A4 portrait at 200 dpi, every page the same size (to print); or a phone
 // (1080 wide, as long as it needs up to 6000 px).
@@ -843,21 +845,27 @@ function tImgBlocks(m){
       if(p.why)txt(g,p.why,x+100,y+56,18,'#555',false,'left',cw-112);
     });}});})(r0);
   B.push({h:24,draw:()=>{}});
-  // every heat: four to a row, a row of cards at a time
-  var cols=4,gap=16,cwH=(IW-gap*(cols-1))/cols,LH=30;
+  // every heat: four to a row, a row of cards at a time; under each pilot
+  // the lap times (the best one bold)
+  var cols=4,gap=16,cwH=(IW-gap*(cols-1))/cols,LH=30,LL=22,mc=document.createElement('canvas').getContext('2d');
+  var lapLines=z=>{var lt=z.lt||[];if(!lt.length)return [];mc.font=F(15,false);var L=[[]],w=0,MW=cwH-58;
+    lt.forEach((ms,j)=>{var t={s:(j+1)+') '+tImgLap(ms),b:ms===z.best},tw=mc.measureText(t.s+'　').width;if(w+tw>MW&&L[L.length-1].length){L.push([]);w=0;}L[L.length-1].push(t);w+=tw;});return L;};
+  var cardH=hh=>44+hh.reduce((a,z)=>a+LH+z.ll.length*LL+(z.ll.length?6:0),0);
   m.rounds.forEach(rd=>{
     var hs=rd.heats.map((hh,hi)=>({hh:hh,hi:hi})).filter(x=>x.hh&&x.hh.length);if(!hs.length)return;
+    hs.forEach(x=>x.hh.forEach(z=>z.ll=z.mark==='不戦勝'||z.mark==='欠場'?[]:lapLines(z)));
     var nm=rd.name==='決勝'?'決勝':rd.name.replace(/^R(\d+)$/,'ラウンド $1');
-    var title=t=>({h:54,draw:(g,y)=>{txt(g,t,P,y+38,30,'#111',true);txt(g,hs.length+' ヒート',P+IW,y+38,20,'#777',false,'right');g.fillStyle='#ddd';g.fillRect(P,y+48,IW,2);}});
+    var title=t=>({h:54,keep:1,draw:(g,y)=>{txt(g,t,P,y+38,30,'#111',true);txt(g,hs.length+' ヒート',P+IW,y+38,20,'#777',false,'right');g.fillStyle='#ddd';g.fillRect(P,y+48,IW,2);}});
     B.push(title(nm));
     for(var s=0;s<hs.length;s+=cols)(row=>{
-      var h=12+Math.max.apply(null,row.map(x=>44+x.hh.length*LH));
+      var h=12+Math.max.apply(null,row.map(x=>cardH(x.hh)));
       B.push({h:h,cont:title(nm+'（つづき）'),draw:(g,y)=>{row.forEach((x,c)=>{
-        var X=P+c*(cwH+gap),hh=x.hh,ch=44+hh.length*LH;
+        var X=P+c*(cwH+gap),hh=x.hh,ch=cardH(hh),Y0=y+44;
         g.strokeStyle='#c9ced6';g.lineWidth=2;g.strokeRect(X,y,cwH,ch);
         txt(g,rd.name==='決勝'?'決勝':'ヒート '+(x.hi+1),X+12,y+30,21,'#111',true);
         if(hh.some(z=>z.mark==='不戦勝'))txt(g,'レースなし',X+cwH-12,y+30,16,'#777',false,'right');
-        hh.forEach((z,i)=>{var Y=y+44+i*LH+21,skip=z.mark==='不戦勝'||z.mark==='欠場';
+        hh.forEach((z,i)=>{var Y=Y0+21,skip=z.mark==='不戦勝'||z.mark==='欠場';
+          if(i){g.fillStyle='#eceef1';g.fillRect(X+8,Y0,cwH-16,1);}
           txt(g,skip?'—':String(i+1),X+14,Y,19,'#555',true);
           var mk=z.mark==='勝ち上がり'?['✓','#1a9e4a']:z.mark==='ライフ-1'?['−1','#e5484d']:z.mark==='欠場'?['欠場','#e5484d']:z.mark==='不戦勝'?['不戦勝','#1a9e4a']:null;
           var mw=mk?(mk[0].length>1?54:26):0;
@@ -866,6 +874,9 @@ function tImgBlocks(m){
           txt(g,res,X+cwH-14-mw,Y,17,'#333',false,'right');
           g.font=F(17,false);var rw=g.measureText(res).width;
           txt(g,z.name,X+44,Y,19,'#111',false,'left',cwH-44-rw-mw-26);
+          Y0+=LH;
+          z.ll.forEach(l=>{var lx=X+44;l.forEach(t=>{txt(g,t.s,lx,Y0+16,15,t.b?'#b07800':'#666',t.b);g.font=F(15,t.b);lx+=g.measureText(t.s+'　').width;});Y0+=LL;});
+          if(z.ll.length)Y0+=6;
         });});}});
     })(hs.slice(s,s+cols));
     B.push({h:10,draw:()=>{}});
@@ -874,8 +885,10 @@ function tImgBlocks(m){
 }
 function tImgPages(B){
   var pages=[[]],h=TIMG_PAD,CONT=70;
-  B.forEach(b=>{
-    if(h+b.h>TIMG_MAXH-TIMG_PAD-40&&pages[pages.length-1].length){
+  B.forEach((b,i)=>{
+    // a round's title goes with its first heats, not alone at a page's foot
+    var need=b.h+(b.keep&&B[i+1]?B[i+1].h:0);
+    if(h+need>TIMG_MAXH-TIMG_PAD-40&&pages[pages.length-1].length){
       pages.push([]);h=TIMG_PAD+CONT;
       // a round going on from the page before: its name again
       if(b.cont){pages[pages.length-1].push(b.cont);h+=b.cont.h;}
@@ -909,7 +922,7 @@ function tImgLineup(){
   B.push({h:16,draw:()=>{}});
   var cols=2,gap=18,cw=(IW-gap*(cols-1))/cols,LH=56,TH=66,hs=r.heats.map((h,hi)=>({h:h,hi:hi}));
   var sub=hs.length+' ヒート・'+(r.kind==='main'?'上位 '+tour.cfg.adv+' 人が勝ち上がり':r.kind==='qual'?TOUR_RULES[tour.cfg.rule]+'で順位':'着順で最終順位');
-  var title=t=>({h:110,draw:(g,y)=>{txt(g,t,P,y+48,42,'#111',true);txt(g,sub,P,y+90,26,'#777',false,'left',IW);g.fillStyle='#ddd';g.fillRect(P,y+102,IW,3);}});
+  var title=t=>({h:110,keep:1,draw:(g,y)=>{txt(g,t,P,y+48,42,'#111',true);txt(g,sub,P,y+90,26,'#777',false,'left',IW);g.fillStyle='#ddd';g.fillRect(P,y+102,IW,3);}});
   B.push(title(rn));
   for(var s0=0;s0<hs.length;s0+=cols)(row=>{
     var bh=18+Math.max.apply(null,row.map(x=>TH+(x.h.res||x.h.pilots).length*LH));
