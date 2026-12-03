@@ -521,7 +521,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     <div class="race-buttons">
       <button id="btnStart" onclick="startRace()" class="btn-success">▶ スタート</button>
       <button id="btnStop"  onclick="stopRace()"  class="btn-danger" disabled>■ ストップ</button>
-      <button id="btnClear" onclick="clearAllLaps()" class="btn-secondary">クリア</button>
+      <button id="btnClear" onclick="raceClearBtn()" class="btn-secondary">クリア</button>
       <button id="btnVoiceTest" onclick="testVoice()" class="btn-secondary">音声テスト</button>
     </div>
   </div>
@@ -1182,6 +1182,18 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 </div>
 
 <!-- Format the SD card: every file goes, so ask for the password again. -->
+<div id="tourClearModal" class="modal-overlay" onclick="if(event.target===this)closeTourClear()">
+  <div class="modal-box" style="max-width:360px">
+    <h3>🏆 大会のヒート中です</h3>
+    <p id="tcHeat" style="color:var(--tx);font-size:13px"></p>
+    <div id="tcRows" class="tr-step" style="line-height:1.7;margin-bottom:6px"></div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <button onclick="tourClearNext()" class="btn-success">✓ 結果を取り込んで次のヒートへ</button>
+      <button onclick="tourClearRedo()" class="btn-secondary">🔁 クリアしてこのヒートをやり直す</button>
+      <button onclick="closeTourClear()" class="btn-secondary">キャンセル</button>
+    </div>
+  </div>
+</div>
 <div id="sdEraseModal" class="modal-overlay" onclick="if(event.target===this)closeSdErase()">
   <div class="modal-box" style="border-color:var(--err)">
     <h3 style="color:var(--err)">🧹 SDカードのフォーマット</h3>

@@ -255,21 +255,42 @@ async function tourLoadHeat(ri,hi){
   tour.cur={r:ri,h:hi};
   if(await saveTour()){switchTab('race');if(typeof assignMode!=='undefined'&&assignMode)toast('ℹ️ チャンネルの自動割り当ては「手動」に切り替えました',4000);}
 }
-async function tourCapture(){
+// The heat on the race screen, sorted, with what it means for each pilot.
+function tCaptureRows(){
+  var c=tour.cur,r=tour.rounds[c.r],h=r.heats[c.h];
+  var rows=tAbsLast(h,tSort(tReadHeat(h),r.kind==='qual'?tour.cfg.rule:'laps'));
+  var adv=r.kind==='main'?tHeatAdv(h):(r.kind==='final'?0:-1);
+  return {rows:rows,lines:rows.map((x,i)=>(i+1)+'位 '+tName(x.id)+'（'+x.laps+'周 '+(x.laps?fmt(x.total):'—')+'）'+(tAbs(h,x.id)?' 欠場':'')+(adv>0?(i<adv&&!tAbs(h,x.id)?' 勝ち上がり':' ライフ−1'):''))};
+}
+// next: no question (asked already), and the next heat straight onto the race screen.
+async function tourCapture(next){
   if(!tour||!tour.cur||!isAuthed)return;
   if(raceRunning){toast('⚠️ ストップしてから取り込んでください');return;}
-  var c=tour.cur,r=tour.rounds[c.r],h=r.heats[c.h];
-  var rule=r.kind==='qual'?tour.cfg.rule:'laps';
-  var rows=tAbsLast(h,tSort(tReadHeat(h),rule));
-  var adv=r.kind==='main'?tHeatAdv(h):(r.kind==='final'?0:-1);
-  var msg=rows.map((x,i)=>(i+1)+'位 '+tName(x.id)+'（'+x.laps+'周 '+(x.laps?fmt(x.total):'—')+'）'+(tAbs(h,x.id)?' 欠場':'')+(adv>0?(i<adv&&!tAbs(h,x.id)?' 勝ち上がり':' ライフ−1'):'')).join('\n');
-  if(!confirm('この結果を大会に取り込んで、レースをクリアします。\n\n'+msg))return;
+  var c=tour.cur,cr=tCaptureRows();
+  if(next!==true&&!confirm('この結果を大会に取り込んで、レースをクリアします。\n\n'+cr.lines.join('\n')))return;
   tour.undo=JSON.stringify(Object.assign({},tour,{undo:null}));
-  tRecord(c.r,c.h,rows);
+  tRecord(c.r,c.h,cr.rows);
   if(!await saveTour('✓ 結果を取り込みました'))return;
   await clearAllLaps();
-  renderTour();renderTourBanner();switchTab('tour');
+  renderTour();renderTourBanner();
+  if(next===true&&tour.stage!=='done'){
+    var ri=tour.rounds.length-1,hi=tour.rounds[ri].heats.findIndex(x=>!x.res);
+    if(hi>=0){await tourLoadHeat(ri,hi);toast('▶ 次は '+tHeatName(ri,hi),4000);return;}
+  }
+  switchTab('tour');
 }
+// The race tab's クリア during a tournament heat: take the result and go on,
+// or clear and fly this heat again.
+function raceClearBtn(){
+  if(!tour||!tour.cur||tour.stage==='done'||!isAuthed){clearAllLaps();return;}
+  var c=tour.cur;
+  document.getElementById('tcHeat').textContent=tHeatName(c.r,c.h)+'：どうしますか？';
+  document.getElementById('tcRows').innerHTML=tCaptureRows().lines.map(esc).join('<br>');
+  document.getElementById('tourClearModal').style.display='flex';
+}
+function closeTourClear(){document.getElementById('tourClearModal').style.display='none';}
+async function tourClearNext(){closeTourClear();await tourCapture(true);}
+async function tourClearRedo(){closeTourClear();await clearAllLaps();toast('🔁 '+(tour&&tour.cur?tHeatName(tour.cur.r,tour.cur.h)+' を':'')+'やり直します',3000);}
 async function tourUndo(){
   if(!tour||!tour.undo||!isAuthed)return;
   if(!confirm('最後に取り込んだ結果を取り消します。よろしいですか？'))return;
