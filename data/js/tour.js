@@ -311,6 +311,7 @@ async function tourUndo(){
   await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
 }
 async function tourQuit(){
+  tourLiveRound=-1;tourLiveOpen={};
   if(!confirm('大会を終了して、記録を消します（SD に保存した CSV は残ります）。よろしいですか？'))return;
   tour=null;await saveTour('大会を終了しました');renderTour();renderTourBanner();
 }
@@ -322,8 +323,8 @@ async function tourSaveSd(){
   var csv='﻿大会,'+q(tour.name)+'\n設定,'+q(tCfgText()+(hn.length?'（ハンデ：'+hn.join('、')+'）':'')+'・予選 '+(tour.cfg.quals?tour.cfg.quals+' 回（'+TOUR_RULES[tour.cfg.rule]+'）':'なし'))+'\n\n'
     +'順位,パイロット,勝ち,負け,ライフ\n'+tour.final.map((id,i)=>[i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0].join(',')).join('\n')+'\n';
   csv+='\nラウンド,ヒート,着順,パイロット,周回,トータル_ms,最速_ms,判定,ラップ_ms\n';
-  tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>{var adv=r.kind==='main'?tHeatAdv(h):0;(h.res||[]).forEach((x,i)=>{
-    var mk=x.abs?'欠場':(h.bye||x.bye)?'不戦勝':r.kind==='main'?(i<adv?'勝ち上がり':'ライフ-1'):r.kind==='final'?'決勝':'予選';
+  tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>{(h.res||[]).forEach((x,i)=>{
+    var mk=tMark(r,h,x,i);
     csv+=[tRoundName(r),hi+1,i+1,q(tName(x.id)),x.laps,x.total,x.best,mk,(x.lt||[]).join(' ')].join(',')+'\n';
   });}));
   try{
@@ -335,6 +336,13 @@ async function tourSaveSd(){
   }catch(e){toast('⚠️ 接続エラー');}
 }
 
+// What a result meant: 勝ち上がり / ライフ-1 / 不戦勝 / 欠場 / 決勝 / 予選 (as in the CSV).
+function tMark(r,h,x,i){return x.abs?'欠場':(h.bye||x.bye)?'不戦勝':r.kind==='main'?(i<tHeatAdv(h)?'勝ち上がり':'ライフ-1'):r.kind==='final'?'決勝':'予選';}
+// This tournament as the SD review reads it, for the review under the final standings.
+function tLivePast(){
+  return {rounds:tour.rounds.map(r=>({name:tRoundName(r),heats:r.heats.map(h=>h.res?h.res.map((x,i)=>({name:tName(x.id),laps:x.laps,total:x.total,best:x.best,mark:tMark(r,h,x,i),lt:x.lt||[]})):null)}))};
+}
+
 // ── Screens ──────────────────────────────────────────────────────────────
 function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'決勝':'R'+r.no;}
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
@@ -342,7 +350,9 @@ function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
   if(!tour){el.innerHTML=(isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed)tDraftShow();return;}
   // viewers: this tournament's rules, open; the organiser's guide is for the organiser
-  el.innerHTML=(tour.stage==='done'?tFinalHtml():tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
+  var done=tour.stage==='done';
+  el.innerHTML=(done?tFinalHtml()+'<div class="card"><div class="res-head" style="margin:0 0 6px"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">行をタップでラップ</span></div><div id="tpLive"></div></div>':tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
+  if(done)renderTourPastRound(true);
 }
 function tSteps(){
   var h='<div class="tr-steps">';
@@ -524,7 +534,7 @@ async function tourCreate(){
   // pilots keep their roster order; ids are their place in the tournament
   var hc=tDraftHc();
   rosterData.filter(r=>d.pick.indexOf(r.id)>=0).forEach((r,i)=>{t.pilots.push(i);t.pil[i]={name:r.name,freq:r.freq||0,ri:r.id};if(hc[i])t.pil[i].h=hc[i];});
-  tour=t;
+  tour=t;tourLiveRound=-1;tourLiveOpen={};
   if(t.cfg.quals>0)t.rounds.push(tQualRound(0));
   else{t.seed=d.pair==='rand'?tShuffle(t.pilots):t.pilots.slice();tStartMain();}
   if(await saveTour('🏆 大会を始めました')){tourDraft=null;renderTour();renderTourBanner();}
@@ -716,18 +726,21 @@ async function openTourFile(name){
 }
 // The SD tournament's heats, one round at a time (as on the tournament tab).
 var tourPastRound=0,tourPastOpen={};
+var tourLiveRound=-1,tourLiveOpen={};   // the same, under this tournament's final standings (-1: the final)
 function tPastRoundName(n){return n.replace(/^R(\d+)$/,'ラウンド $1');}
 function tPastMark(m){if(m==='欠場')return '<span class="tr-out">欠場</span>';return m==='勝ち上がり'||m==='不戦勝'?'<span class="tr-adv">'+(m==='不戦勝'?'不戦勝':'✓')+'</span>':m==='ライフ-1'?'<span class="tr-out">−1</span>':'';}
-function renderTourPastRound(){
-  var el=document.getElementById('tpRounds'),t=tourPast[tourPastSel];if(!el||!t)return;
-  var rd=t.rounds[tourPastRound];
-  var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===tourPastRound?'now':'done')+'" style="cursor:pointer" onclick="tourPastRound='+i+';renderTourPastRound()">'+esc(x.name)+'</span>').join('')+'</div>';
+function renderTourPastRound(live){
+  var el=document.getElementById(live?'tpLive':'tpRounds'),t=live?(tour&&tLivePast()):tourPast[tourPastSel];if(!el||!t||!t.rounds.length)return;
+  if(live&&!(tourLiveRound>=0&&tourLiveRound<t.rounds.length))tourLiveRound=t.rounds.length-1;
+  var cur=live?tourLiveRound:tourPastRound,opn=live?tourLiveOpen:tourPastOpen,vR=live?'tourLiveRound':'tourPastRound',vO=live?'tourLiveOpen':'tourPastOpen',re='renderTourPastRound('+(live?'true':'')+')';
+  var rd=t.rounds[cur];
+  var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===cur?'now':'done')+'" style="cursor:pointer" onclick="'+vR+'='+i+';'+re+'">'+esc(x.name)+'</span>').join('')+'</div>';
   h+='<div class="tr-step" style="margin-bottom:6px">'+esc(tPastRoundName(rd.name))+'：'+rd.heats.filter(Boolean).length+' ヒート</div>';
   h+=rd.heats.map((hh,hi)=>{
     if(!hh)return '';
     return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'</div>'
-      +hh.map((x,i)=>{var k=tourPastRound+'/'+hi+'/'+i,open=tourPastOpen[k];
-        return '<div class="tr-p"'+(x.lt.length?' style="cursor:pointer" onclick="tourPastOpen[\''+k+'\']=!tourPastOpen[\''+k+'\'];renderTourPastRound()"':'')+'><span class="tr-ch">'+(x.mark==='不戦勝'||x.mark==='欠場'?'—':(i+1)+' 位')+'</span><span>'+esc(x.name)+(x.lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span>'
+      +hh.map((x,i)=>{var k=cur+'/'+hi+'/'+i,open=opn[k];
+        return '<div class="tr-p"'+(x.lt.length?' style="cursor:pointer" onclick="'+vO+'[\''+k+'\']=!'+vO+'[\''+k+'\'];'+re+'"':'')+'><span class="tr-ch">'+(x.mark==='不戦勝'||x.mark==='欠場'?'—':(i+1)+' 位')+'</span><span>'+esc(x.name)+(x.lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span>'
           +'<span class="tr-step">'+(x.mark==='不戦勝'||x.mark==='欠場'?'':x.laps+' 周 '+(x.laps?fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''))+'</span><span>'+tPastMark(x.mark)+'</span></div>'
           +(open?'<div class="tr-step" style="padding:2px 0 6px 72px;line-height:1.7">'+x.lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===x.best?' 🏁':'')).join('<br>')+'</div>':'');
       }).join('')+'</div>';
