@@ -41,26 +41,51 @@ async function deleteSdFile(path){
   }catch(e){toast('⚠️ 接続エラー');}
 }
 
+// When a file was saved: the date and time in its name (…_20261203_1432…,
+// this browser's clock when saved), else the card's time stamp (only when
+// the timer knew the time); 0: not known.
+function sdFileTime(f){
+  var m=/_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(?!\d)/.exec(f.name);
+  if(m)return new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5]).getTime();
+  return f.t?f.t*1000:0;
+}
+function sdFmtTime(ms){if(!ms)return '—';var d=new Date(ms),p2=function(v){return String(v).padStart(2,'0');};return d.getFullYear()+'/'+p2(d.getMonth()+1)+'/'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes());}
 function renderSdFileList(){
   showSettingsBackupInfo();
   var wrap=document.getElementById('sdFileListWrap');
   if(!wrap)return;
+  var cnt=document.getElementById('sdFileCount');
   if(!sdFileList.length){
+    if(cnt)cnt.textContent='';
     wrap.innerHTML='<p style="color:var(--muted);font-size:12px">ファイルがありません</p>';
     return;
   }
+  // newest first (the default), oldest first, or by name; files with no
+  // known time go last, by name
+  var qe=document.getElementById('sdFileQ'),se=document.getElementById('sdFileSort');
+  var q=(qe?qe.value:'').trim().toLowerCase(),mode=se?se.value:'new';
+  var list=sdFileList.map(function(f){return {f:f,t:sdFileTime(f)};})
+    .filter(function(x){return !q||x.f.name.toLowerCase().indexOf(q)>=0||sdFmtTime(x.t).replace(/\D/g,'').indexOf(q.replace(/\D/g,'')||'\u0000')>=0;});
+  var byName=function(a,b){return a.f.name<b.f.name?-1:a.f.name>b.f.name?1:0;};
+  list.sort(mode==='name'?byName:function(a,b){
+    if(!a.t||!b.t)return (a.t?0:1)-(b.t?0:1)||byName(a,b);
+    return (mode==='old'?a.t-b.t:b.t-a.t)||byName(a,b);
+  });
+  if(cnt)cnt.textContent=q?list.length+' / '+sdFileList.length+' 件':sdFileList.length+' 件';
+  if(!list.length){wrap.innerHTML='<p style="color:var(--muted);font-size:12px">「'+esc(q)+'」に合うファイルはありません</p>';return;}
   var html='<div class="lap-table-wrap"><table class="lapTable"><thead><tr>'
-    +'<th style="text-align:left">ファイル名</th><th>サイズ</th><th>操作</th>'
+    +'<th style="text-align:left">ファイル名</th><th>日時</th><th>サイズ</th><th>操作</th>'
     +'</tr></thead><tbody>';
-  sdFileList.forEach(function(f){
-    var kb=(f.size/1024).toFixed(1);
+  list.forEach(function(x){
+    var f=x.f,kb=(f.size/1024).toFixed(1);
     var path='/'+f.name;
     var escaped=esc(path).replace(/'/g,"\\'");
     html+='<tr>'
-      +'<td style="text-align:left">'+esc(f.name)+'</td>'
-      +'<td>'+kb+' KB</td>'
+      +'<td style="text-align:left;word-break:break-all">'+esc(f.name)+'</td>'
+      +'<td style="white-space:nowrap">'+sdFmtTime(x.t)+'</td>'
+      +'<td style="white-space:nowrap">'+kb+' KB</td>'
       +'<td style="display:flex;gap:4px;justify-content:center">'
-      +'<button onclick="downloadSdFile(\''+escaped+'\')" class="btn-gray-soft" style="padding:2px 8px;font-size:11px">⬇ DL</button>'
+      +'<button onclick="downloadSdFile(\''+escaped+'\')" class="btn-gray-soft" style="padding:2px 8px;font-size:11px;white-space:nowrap">⬇ DL</button>'
       +'<button onclick="deleteSdFile(\''+escaped+'\')" class="btn-danger-soft" style="padding:2px 8px;font-size:11px">🗑</button>'
       +'</td></tr>';
   });

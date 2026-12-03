@@ -1075,7 +1075,13 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   <div class="card" id="tourFileDetail" style="display:none"></div>
 
   <div class="card">
-    <div class="res-head"><b>📁 ファイル</b></div>
+    <div class="res-head"><b>📁 ファイル</b><span id="sdFileCount" class="res-muted"></span></div>
+    <div style="display:flex;gap:6px;margin:6px 0 8px;flex-wrap:wrap">
+      <input type="search" id="sdFileQ" placeholder="🔍 名前・日付で検索（tour、1203…）" oninput="renderSdFileList()" style="flex:1;min-width:160px;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
+      <select id="sdFileSort" onchange="renderSdFileList()" style="background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px">
+        <option value="new">新しい順</option><option value="old">古い順</option><option value="name">名前順</option>
+      </select>
+    </div>
     <div id="sdFileListWrap">
       <p style="color:var(--muted);font-size:12px">「🔄 更新」を押してください</p>
     </div>
