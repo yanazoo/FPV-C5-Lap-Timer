@@ -371,7 +371,11 @@ body.viewer #btnVoiceTest{padding:10px 28px;width:auto}
 .tr-hc{font-size:10px;font-weight:700;color:#e3b341;border:1px solid #e3b341;border-radius:4px;padding:0 4px;margin-left:4px}
 .tr-life i{font-style:normal;color:#f85149}.tr-life i.off{color:#30363d}
 .tr-banner{align-items:center;gap:10px;flex-wrap:wrap;background:rgba(88,166,255,.12);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px}
-.tr-banner b{font-size:14px}   /* needs a login: dimmed (no icon, so the tabs stay on one line) */
+.tr-banner b{font-size:14px}
+.tr-bt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:24px}
+.tr-bb{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.tr-bb button{font-size:12px;padding:7px 4px;white-space:nowrap}.tr-bb button:disabled{opacity:.4}
+@media(max-width:600px){.tr-bb{grid-template-columns:repeat(2,1fr)}}   /* needs a login: dimmed (no icon, so the tabs stay on one line) */
 
 @media(max-width:900px){.calib-grid{grid-template-columns:1fr 1fr}}
 /* Race cards: 8 across on wide PC windows, 4 across on phones held sideways
