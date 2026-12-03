@@ -189,14 +189,15 @@ function tWhy(id){
   if(f)t+='（'+res(f,(f.r.kind==='final'?'決勝':'ヒート '+(f.hi+1))+'：')+'）';
   return {t:t,lt:f?f.x.lt||[]:[],best:f?f.x.best:0};
 }
-// The final standings with why (both tabs). rows: {name (html), wins, losses, why, lt, best}
+// The final standings with why (both tabs). rows: {name (html), wins, losses, why, lt, best,
+// lives (left), start (lives at the start of the main event; 0: not known)}
 function tStandHtml(rows){
   var medal=['#e3b341','#c0c8d2','#d08a4c'];
   return '<div class="tr-step" style="margin:6px 0">順位の決め方：'+TOUR_ORDER+'。行をタップでラップ</div>'
-    +'<div class="res-wrap"><table class="res-table"><tr><th class="l">順位</th><th class="l">パイロット・決め手</th><th style="white-space:nowrap">勝ち</th><th style="white-space:nowrap">負け</th></tr>'
+    +'<div class="res-wrap"><table class="res-table"><tr><th class="l">順位</th><th class="l">パイロット・決め手</th><th style="white-space:nowrap">ライフ</th><th style="white-space:nowrap">勝ち</th><th style="white-space:nowrap">負け</th></tr>'
     +rows.map((p,i)=>'<tr'+(p.lt&&p.lt.length?' style="cursor:pointer" onclick="var n=this.nextElementSibling;n.style.display=n.style.display?\'\':\'none\'"':'')+'><td class="l" style="font-weight:800;white-space:nowrap;color:'+(medal[i]||'var(--tx)')+'">'+(i===0?'優勝':(i+1)+' 位')+'</td>'
-      +'<td class="l">'+p.name+(p.why?'<div class="tr-step" style="white-space:normal;margin-top:2px">'+esc(p.why)+(p.lt&&p.lt.length?' ▸':'')+'</div>':'')+'</td><td>'+p.wins+'</td><td>'+p.losses+'</td></tr>'
-      +(p.lt&&p.lt.length?'<tr style="display:none"><td></td><td class="l" colspan="3"><div class="tr-step" style="line-height:1.7">'+p.lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===p.best?' 🏁':'')).join('<br>')+'</div></td></tr>':'')).join('')
+      +'<td class="l">'+p.name+(p.why?'<div class="tr-step" style="white-space:normal;margin-top:2px">'+esc(p.why)+(p.lt&&p.lt.length?' ▸':'')+'</div>':'')+'</td><td style="white-space:nowrap">'+(p.start?tLife(p.lives,p.start)+'<div class="tr-step">残り '+p.lives+' / '+p.start+'</div>':p.lives)+'</td><td>'+p.wins+'</td><td>'+p.losses+'</td></tr>'
+      +(p.lt&&p.lt.length?'<tr style="display:none"><td></td><td class="l" colspan="4"><div class="tr-step" style="line-height:1.7">'+p.lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===p.best?' 🏁':'')).join('<br>')+'</div></td></tr>':'')).join('')
     +'</table></div>';
 }
 // Takes the heat's result (rows sorted) into the tournament.
@@ -346,7 +347,7 @@ async function tourSaveSd(){
   var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
   var hn=tHcList();
   var csv='﻿大会,'+q(tour.name)+'\n設定,'+q(tCfgText()+(hn.length?'（ハンデ：'+hn.join('、')+'）':'')+'・予選 '+(tour.cfg.quals?tour.cfg.quals+' 回（'+TOUR_RULES[tour.cfg.rule]+'）':'なし'))+'\n\n'
-    +'順位,パイロット,勝ち,負け,ライフ,決め手,ラップ_ms,最速_ms\n'+tour.final.map((id,i)=>{var w=tWhy(id);return [i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0,q(w.t),w.lt.join(' '),w.best||0].join(',');}).join('\n')+'\n';
+    +'順位,パイロット,勝ち,負け,ライフ,決め手,ラップ_ms,最速_ms,スタートライフ\n'+tour.final.map((id,i)=>{var w=tWhy(id);return [i+1,q(tName(id)),tour.wins[id]||0,tour.losses[id]||0,tour.lives[id]||0,q(w.t),w.lt.join(' '),w.best||0,tStartLives(id)].join(',');}).join('\n')+'\n';
   csv+='\nラウンド,ヒート,着順,パイロット,周回,トータル_ms,最速_ms,判定,ラップ_ms\n';
   tour.rounds.forEach(r=>r.heats.forEach((h,hi)=>{(h.res||[]).forEach((x,i)=>{
     var mk=tMark(r,h,x,i);
@@ -472,7 +473,7 @@ function tProgressHtml(){
 }
 function tFinalHtml(){
   var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b><span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tSteps()
-    +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best};}));
+    +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best,lives:tour.lives[id]||0,start:tStartLives(id)};}));
   if(isAuthed)h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap">'+(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 SD に保存</button><button class="btn-secondary" onclick="tourQuit()">新しい大会</button></div>';
   return h+'</div>';
 }
@@ -685,7 +686,7 @@ function tParseCsv(text,name){
     if(r[0]==='設定'){t.cfg=r[1]||'';return;}
     if(r[0]==='順位'){sec='st';return;}
     if(r[0]==='ラウンド'){sec='h';return;}
-    if(sec==='st')t.standings.push({name:r[1]||'',wins:+r[2]||0,losses:+r[3]||0,why:r[5]||'',lt:(r[6]||'').split(' ').filter(Boolean).map(Number),best:+r[7]||0});
+    if(sec==='st')t.standings.push({name:r[1]||'',wins:+r[2]||0,losses:+r[3]||0,lives:+r[4]||0,start:+r[8]||0,why:r[5]||'',lt:(r[6]||'').split(' ').filter(Boolean).map(Number),best:+r[7]||0});
     else if(sec==='h'){
       var rd=byRound[r[0]];if(!rd){rd=byRound[r[0]]={name:r[0],heats:[]};t.rounds.push(rd);}
       var hi=(+r[1]||1)-1;(rd.heats[hi]=rd.heats[hi]||[]).push({name:r[3]||'',laps:+r[4]||0,total:+r[5]||0,best:+r[6]||0,mark:r[7]||'',lt:(r[8]||'').split(' ').filter(Boolean).map(Number)});
@@ -738,7 +739,7 @@ async function openTourFile(name){
     +'<button class="btn-secondary res-btn" onclick="closeTourFile()">✕</button></div>'
     +(t.cfg?'<div class="res-muted">'+esc(t.cfg)+'</div>':'')
     +'<div class="res-head" style="margin:12px 0 6px"><b>最終順位</b><span class="res-muted">'+t.standings.length+' 人・'+t.heatCount+' ヒート</span></div>'
-    +tStandHtml(t.standings.map(p=>({name:esc(p.name),wins:p.wins,losses:p.losses,why:p.why,lt:p.lt,best:p.best})));
+    +tStandHtml(t.standings.map(p=>({name:esc(p.name),wins:p.wins,losses:p.losses,why:p.why,lt:p.lt,best:p.best,lives:p.lives,start:p.start})));
   if(t.rounds.length)h+='<div class="res-head" style="margin:14px 0 6px"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">行をタップでラップ</span></div><div id="tpRounds"></div>';
   box.innerHTML=h;
   if(t.rounds.length){if(!(tourPastRound>=0&&tourPastRound<t.rounds.length))tourPastRound=0;renderTourPastRound();}
