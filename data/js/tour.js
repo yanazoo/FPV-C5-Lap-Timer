@@ -49,13 +49,13 @@ function tRoster(id){
   return p.ri;
 }
 function tDot(id){var i=tour.pilots.indexOf(id);return '<span class="res-dot" style="background:'+PCOLORS[(i<0?0:i)%PCOLORS.length]+'"></span>';}
-// Handicap (3 lives only): the pilot starts the main event one life down.
+// Handicap: the pilot starts the main event cfg.hcap lives down.
 function tHc(id){return tPil(id).h?' <span class="tr-hc" title="ハンデ：ライフ −'+tHcN()+' でスタート">ハンデ</span>':'';}
 // The VTX channel as the pilots set it (R5), or MHz when not in a band.
 function tChan(f){if(!f)return '未設定';for(var b in BANDS){var i=BANDS[b].f.indexOf(f);if(i>=0)return b+(i+1);}return f+'';}
-// Lives at the start of the main event (handicap: one fewer).
 // Handicap: −1 … −(lives−1) (cfg.hcap; 1 when not saved).
 function tHcN(){return tour.cfg.hcap||1;}
+// Lives at the start of the main event (handicap: cfg.hcap fewer).
 function tStartLives(id){return tPil(id).h?Math.max(1,tour.cfg.lives-tHcN()):tour.cfg.lives;}
 function tLife(n,max){var h='<span class="tr-life">';for(var i=0;i<max;i++)h+='<i'+(i<n?'':' class="off"')+'>●</i>';return h+'</span>';}
 
@@ -211,7 +211,7 @@ async function tSettle(ri,hi){
   var r=tour.rounds[ri],h=r.heats[hi];if(!isAuthed||!tCanSettle(r,h))return;
   var here=tHere(h);
   if(!confirm((here.length?here.map(tName).join('、')+' を不戦勝に、':'')+h.abs.map(tName).join('、')+' を欠場にします。'))return;
-  tour.undo=JSON.stringify(Object.assign({},tour,{undo:null}));
+  tour.undo=tSnap();
   tRecord(ri,hi,here.map(id=>({id:id,laps:0,total:0,best:0,c3:0,bye:1})).concat(h.abs.map(id=>({id:id,laps:0,total:0,best:0,c3:0}))));
   await saveTour('✓ 不戦勝で決めました');renderTour();renderTourBanner();
 }
@@ -268,14 +268,14 @@ async function tourCapture(next){
   if(raceRunning){toast('⚠️ ストップしてから取り込んでください');return;}
   var c=tour.cur,cr=tCaptureRows();
   if(next!==true&&!confirm('この結果を大会に取り込んで、レースをクリアします。\n\n'+cr.lines.join('\n')))return;
-  tour.undo=JSON.stringify(Object.assign({},tour,{undo:null}));
+  tour.undo=tSnap();
   tRecord(c.r,c.h,cr.rows);
   if(!await saveTour('✓ 結果を取り込みました'))return;
   await clearAllLaps();
   renderTour();renderTourBanner();
   if(next===true&&tour.stage!=='done'){
     var ri=tour.rounds.length-1,hi=tour.rounds[ri].heats.findIndex(x=>!x.res);
-    if(hi>=0){await tourLoadHeat(ri,hi);toast('▶ 次は '+tHeatName(ri,hi),4000);return;}
+    if(hi>=0){await tourLoadHeat(ri,hi);if(tour.cur){toast('▶ 次は '+tHeatName(ri,hi),4000);return;}}
   }
   switchTab('tour');
 }
@@ -291,10 +291,21 @@ function raceClearBtn(){
 function closeTourClear(){document.getElementById('tourClearModal').style.display='none';}
 async function tourClearNext(){closeTourClear();await tourCapture(true);}
 async function tourClearRedo(){closeTourClear();await clearAllLaps();toast('🔁 '+(tour&&tour.cur?tHeatName(tour.cur.r,tour.cur.h)+' を':'')+'やり直します',3000);}
+// The state before the last capture, for ↩. The lap times are left out (they
+// would double the saved size); on ↩ they come back from the heats kept.
+function tSnap(){return JSON.stringify(tour,(k,v)=>k==='undo'?null:k==='lt'?undefined:v);}
+function tUnsnap(){
+  var old=tour,t=JSON.parse(tour.undo);t.undo=null;
+  t.rounds.forEach((r,ri)=>r.heats.forEach((h,hi)=>{
+    var o=old.rounds[ri]&&old.rounds[ri].heats[hi];
+    if(h.res&&o&&o.res)h.res.forEach(x=>{var y=o.res.find(z=>z.id===x.id);if(y&&y.lt)x.lt=y.lt;});
+  }));
+  return t;
+}
 async function tourUndo(){
   if(!tour||!tour.undo||!isAuthed)return;
   if(!confirm('最後に取り込んだ結果を取り消します。よろしいですか？'))return;
-  tour=JSON.parse(tour.undo);tour.undo=null;
+  tour=tUnsnap();
   await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
 }
 async function tourQuit(){
@@ -569,6 +580,7 @@ function tRulesHtml(open){
   if(hp.length)L.push('<b>ハンデ</b>：'+hp.map(id=>esc(tName(id))).join('、')+' は ライフ '+Math.max(1,c.lives-tHcN())+' からスタート（−'+tHcN()+'）。');
   L.push(c.quals?'<b>予選 '+c.quals+' 回</b>：全員が飛び、'+TOUR_RULES[c.rule]+'で順位（シード）を決めます。':'<b>予選なし</b>：'+(c.pair==='man'?'登録の順':'ランダム')+'で組み合わせます。');
   L.push('本戦はライフが同じ人どうしでヒートを組みます。残りが 1 ヒート分になったら<b>決勝</b>。');
+  L.push('飛べない人は<b>欠場</b>（ライフ −1）。残りが勝ち上がり人数以下のヒートは、レースなしで<b>不戦勝</b>になることがあります。');
   L.push('最終順位は決勝の着順、そのあとは敗退が遅かった順です。');
   return '<div class="card"><details'+(open?' open':'')+'><summary class="res-head" style="cursor:pointer"><b>📖 この大会のルール</b><span class="res-muted">'+esc(tour.name)+'</span></summary>'
     +'<ul class="tr-step" style="margin:8px 0 0 18px;padding:0;line-height:1.8">'+L.map(x=>'<li>'+x+'</li>').join('')+'</ul></details></div>';
@@ -593,6 +605,7 @@ function tGuideHtml(){
       '組み合わせを変えたい：まだ飛んでいないヒートの 2 人を順にタップで入れ替え。',
       '同じ周波数の人がいる：「⚠ 同じ周波数 ▶ 変える」で空いているチャネルへ。',
       '来られない・飛べない人がいる：その人の「欠場」をタップ（ライフ −1）。残りの人数が勝ち上がり人数以下なら「✓ 不戦勝で決める」でレースなしで進めます。',
+      'やり直したい：レース画面の「クリア」で「このヒートをやり直す」。「結果を取り込んで次のヒートへ」なら次のヒートがすぐ設定されます。',
       '混信を防ぐため、機体の電源は前のヒートが終わってから入れてもらう。'])
     +'</div></details></div>';
 }
