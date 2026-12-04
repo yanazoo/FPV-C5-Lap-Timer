@@ -318,18 +318,24 @@ async function tourCapture(next){
   if(!await saveTour('✓ 結果を取り込みました'))return;
   await clearAllLaps();
   renderTour();renderTourBanner();
-  if(next===true&&tour.stage!=='done'){
-    var ri=tour.rounds.length-1,hi=tour.rounds[ri].heats.findIndex(x=>!x.res);
+  // the next heat of the same round goes straight onto the race tab; after a
+  // round's last heat, the tournament tab (the new round's heats, to check and
+  // call before flying)
+  var ri=tour.rounds.length-1;
+  if(next===true&&tour.stage!=='done'&&ri===c.r){
+    var hi=tour.rounds[ri].heats.findIndex(x=>!x.res);
     if(hi>=0){await tourLoadHeat(ri,hi);if(tour.cur){toast('▶ 次は '+tHeatName(ri,hi),4000);return;}}
   }
+  if(tour.stage!=='done'&&ri!==c.r)toast('🏁 '+tRoundLabel(tour.rounds[c.r])+'が終わりました。次は '+tRoundLabel(tour.rounds[ri])+'（大会タブで組み合わせを確認）',5000);
   switchTab('tour');
 }
 // The race tab's クリア during a tournament heat: take the result and go on,
 // or clear and fly this heat again.
 function raceClearBtn(){
   if(!tour||!tour.cur||tour.stage==='done'||!isAuthed){clearAllLaps();return;}
-  var c=tour.cur;
+  var c=tour.cur,r=tour.rounds[c.r],last=r.heats.every((x,i)=>i===c.h||x.res);
   document.getElementById('tcHeat').textContent=tHeatName(c.r,c.h)+'：どうしますか？';
+  var nb=document.getElementById('tcNext');if(nb)nb.textContent=last?'✓ 結果を取り込んで大会タブへ（'+tRoundLabel(r)+'の最後のヒート）':'✓ 結果を取り込んで次のヒートへ';
   document.getElementById('tcRows').innerHTML=tCaptureRows().lines.map(esc).join('<br>');
   document.getElementById('tourClearModal').style.display='flex';
 }
@@ -387,6 +393,7 @@ function tLivePast(){
 }
 
 // ── Screens ──────────────────────────────────────────────────────────────
+function tRoundLabel(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'決勝':'ラウンド '+r.no;}
 function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'決勝':'R'+r.no;}
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
 function renderTour(){
