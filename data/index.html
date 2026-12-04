@@ -1200,6 +1200,13 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
     </div>
   </div>
 </div>
+<!-- A tournament picture: which one, to this phone or onto the SD card. -->
+<div id="tourImgModal" class="modal-overlay" onclick="if(event.target===this)tourImgClose()">
+  <div class="modal-box" style="max-width:440px;max-height:90vh;overflow-y:auto">
+    <h3>🖼 大会の画像</h3>
+    <div id="tiBody"></div>
+  </div>
+</div>
 <div id="sdEraseModal" class="modal-overlay" onclick="if(event.target===this)closeSdErase()">
   <div class="modal-box" style="border-color:var(--err)">
     <h3 style="color:var(--err)">🧹 SDカードのフォーマット</h3>
