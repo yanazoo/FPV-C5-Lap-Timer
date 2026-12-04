@@ -143,24 +143,6 @@ function speechBackFromSleep(){
   try{speechSynthesis.cancel();}catch(e){}
   if(IS_IOS)speechWarmedUp=false;
 }
-// iOS: speech starts only from a tap. Start did that, but a viewer never
-// presses Start (and the call buttons can come first): so the first tap
-// anywhere unlocks speech. A tap also clears an engine stuck "speaking"
-// with nothing heard (iOS Safari): every call after that queued behind it
-// and the page fell silent, the voice test too. Any tap also wakes the
-// sound for the gate tones (every browser).
-function speechTap(){
-  ensureAudio();   // the gate tones too, for a viewer who pressed nothing else
-  if(!IS_IOS||typeof speechSynthesis==='undefined')return;
-  try{
-    if(speechSynthesis.paused)speechSynthesis.resume();
-    var stuck=(speechSynthesis.speaking||speechSynthesis.pending)&&!speechCur&&Date.now()-lastSpeechStart>10000;
-    if(stuck){speechSynthesis.cancel();speechWarmedUp=false;}
-  }catch(e){}
-  warmSpeech();
-}
-document.addEventListener('touchend',speechTap,{capture:true,passive:true});
-document.addEventListener('click',speechTap,true);
 var cachedJaVoice=null;
 
 // The Japanese voice to speak with. A voice that is not on the device (an
@@ -347,7 +329,6 @@ function testVoice(){
   if(!voiceEnabled||announceMode==='none'){toast('🔇 音声はOFFです（設定タブで切替）');return;}
   if(announceMode!=='beep'){
     speechWarmedUp=true;
-    if(IS_IOS&&speechSynthesis.paused)speechSynthesis.resume();
     var u=new SpeechSynthesisUtterance('テスト、1分23秒4');u.lang='ja-JP';u.rate=speechRate;
     var jaVoice=getJaVoice();
     if(jaVoice)u.voice=jaVoice;

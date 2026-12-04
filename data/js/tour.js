@@ -637,9 +637,7 @@ function tNextLines(){
 // being said is cut off.
 function tSay(lines){
   if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
-  // only our own queue is cut off; anything else the engine is saying (the
-  // silent unlock word of this same tap) just goes first
-  var busy=!!speechCur;
+  var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
   speechQ=lines.slice();speechCur=null;speechBusy=false;
   if(!busy){nextSpeech();return;}
   try{speechSynthesis.cancel();}catch(e){}
