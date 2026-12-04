@@ -335,7 +335,7 @@ function raceClearBtn(){
   if(!tour||!tour.cur||tour.stage==='done'||!isAuthed){clearAllLaps();return;}
   var c=tour.cur,r=tour.rounds[c.r],last=r.heats.every((x,i)=>i===c.h||x.res);
   document.getElementById('tcHeat').textContent=tHeatName(c.r,c.h)+'：どうしますか？';
-  var nb=document.getElementById('tcNext');if(nb)nb.textContent=last?'✓ 結果を取り込んで大会タブへ（'+tRoundLabel(r)+'の最後のヒート）':'✓ 結果を取り込んで次のヒートへ';
+  var nb=document.getElementById('tcNext');if(nb)nb.textContent=last?'✓ 結果を取り込んで大会タブへ（'+(r.kind==='final'?'決勝':tRoundLabel(r)+'の最後のヒート')+'）':'✓ 結果を取り込んで次のヒートへ';
   document.getElementById('tcRows').innerHTML=tCaptureRows().lines.map(esc).join('<br>');
   document.getElementById('tourClearModal').style.display='flex';
 }
@@ -579,6 +579,7 @@ function tDraftAll(on){tourDraft.pick=on?rosterData.map(r=>r.id):[];tDraftShow()
 async function tourCreate(){
   var d=tourDraft;
   if(d.pick.length<2){toast('⚠️ 2 人以上選んでください');return;}
+  tHeatOpen={};   // laps opened in the last tournament's heats
   // pilots are found by name in each heat: the same name twice can't be told apart
   var nm=d.pick.map(id=>rosterById[id]&&rosterById[id].name),dup=nm.filter((x,i)=>nm.indexOf(x)!==i);
   if(dup.length){toast('⚠️ 同じ名前のパイロットがいます：'+dup[0]+'（名前を変えてください）',5000);return;}
