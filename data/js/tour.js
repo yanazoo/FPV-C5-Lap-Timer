@@ -408,15 +408,21 @@ function tHeatHtml(ri,hi,isNext){
   var r=tour.rounds[ri],h=r.heats[hi],done=!!h.res,cur=tour.cur&&tour.cur.r===ri&&tour.cur.h===hi;
   var tag=done?'<span class="tr-tag done">終了</span>':cur?'<span class="tr-tag next">レース画面に設定中</span>':isNext?'<span class="tr-tag next">次</span>':'<span class="tr-tag">待ち</span>';
   var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
-  if(!done)btn='<button class="btn-secondary" style="font-size:12px;padding:5px 8px" title="このヒートのパイロットを読み上げて呼びます" onclick="tourCall('+ri+','+hi+')">📢 呼び出し</button>'+btn;
+  // calling pilots is the organiser's (logged in)
+  if(!done&&isAuthed)btn='<button class="btn-secondary" style="font-size:12px;padding:5px 8px" title="このヒートのパイロットを読み上げて呼びます" onclick="tourCall('+ri+','+hi+')">📢 呼び出し</button>'+btn;
   var adv=r.kind==='main'?tHeatAdv(h):0;
   var list=h.bye?h.pilots.map((id,i)=>{var sel=tCanEdit(ri,hi)&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i,ed=tCanEdit(ri,hi);return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc">'+tChan(tFreq(id))+'</span><span>'+tDot(id)+esc(tName(id))+tHc(id)+'</span><span class="tr-step">不戦勝（レースなし・ライフそのまま）</span><span><span class="tr-adv">✓</span></span></div>';}).join('')
-    :done?h.res.map((x,i)=>'<div class="tr-p"'+(x.abs?' style="opacity:.55"':'')+'><span class="tr-ch">'+(x.abs?'欠場':x.bye?'—':(i+1)+' 位')+'</span><span>'+tDot(x.id)+esc(tName(x.id))+'</span><span class="tr-step">'+(x.abs?'欠場':x.bye?'不戦勝（レースなし）':x.laps+' 周 '+(x.laps?fmt(x.total):''))+'</span><span>'+(r.kind==='main'?(i<adv&&!x.abs?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>').join('')
+    :done?h.res.map((x,i)=>{var lt=x.abs||x.bye?[]:x.lt||[],k=ri+'/'+hi+'/'+i,open=lt.length&&tHeatOpen[k];
+      // a row with laps opens them on a tap (everyone can look)
+      return '<div class="tr-p"'+(x.abs?' style="opacity:.55"':lt.length?' style="cursor:pointer" onclick="tHeatLaps(\''+k+'\')"':'')+'><span class="tr-ch">'+(x.abs?'欠場':x.bye?'—':(i+1)+' 位')+'</span><span>'+tDot(x.id)+esc(tName(x.id))+(lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span><span class="tr-step">'+(x.abs?'欠場':x.bye?'不戦勝（レースなし）':x.laps+' 周 '+(x.laps?fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''))+'</span><span>'+(r.kind==='main'?(i<adv&&!x.abs?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>'
+        +(open?'<div class="tr-step" style="padding:2px 0 6px 72px;line-height:1.7">'+lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===x.best?' 🏁':'')).join('<br>')+'</div>':'');}).join('')
     :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+(tAbs(h,id)?' absent':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+tLife(r.kind==='qual'?tStartLives(id):tour.lives[id],tour.cfg.lives)+'</span><span>'+(ed?'<button class="tr-abs'+(tAbs(h,id)?' on':'')+'" onclick="tAbsToggle(event,'+ri+','+hi+','+id+')">欠場</button>':tAbs(h,id)?'<span class="tr-out">欠場</span>':'')+'</span></div>';}).join('');
   var dup=done?[]:tClash(h),fix=dup.length&&isAuthed&&!cur;
   return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+(dup.length?'<span class="tr-tag warn"'+(fix?' style="cursor:pointer" onclick="tFixOpen('+ri+','+hi+')"':'')+'>⚠ 同じ周波数'+(fix?' ▶ 変える':'')+'</span>':'')+'<span style="flex:1"></span>'+btn+'</div>'+list+(fix&&tFixAt&&tFixAt.r===ri&&tFixAt.h===hi?tFixHtml(h,dup):'')
     +(!done&&isAuthed&&!cur&&tCanSettle(r,h)?'<div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tSettle('+ri+','+hi+')">✓ 不戦勝で決める（レースなし）</button></div>':'')+'</div>';
 }
+var tHeatOpen={};
+function tHeatLaps(k){tHeatOpen[k]=!tHeatOpen[k];renderTour();}
 // Pilots in heat h sharing a frequency with another one there.
 function tClash(h){var fs=h.pilots.map(tFreq);return h.pilots.filter((id,i)=>fs[i]&&fs.indexOf(fs[i])!==fs.lastIndexOf(fs[i]));}
 // Changing one of them to a free channel (the pilot's roster entry; the quad's
@@ -591,8 +597,8 @@ function renderTourBanner(){
   // whatever the heat's name; one that can't be used now is greyed out
   var nx=tNextHeat(),b=(t,on,cls,fn)=>'<button class="'+cls+'"'+(on?' onclick="'+fn+'"':' disabled')+'>'+t+'</button>';
   el.innerHTML='<div class="tr-bt"><span>🏆</span><b>'+tHeatName(c.r,c.h)+'</b><span class="tr-step">'+(r.kind==='main'?'上位 '+adv+' 人が勝ち上がり・':r.kind==='qual'?TOUR_RULES[tour.cfg.rule]+'で順位・':'')+race.t+'</span></div>'
-    +'<div class="tr-bb">'+b('📢 呼び出し',true,'btn-secondary','tourCall('+c.r+','+c.h+')')
-    +b('📢 次の準備',nx>=0,'btn-secondary','tourCallNext()')
+    +'<div class="tr-bb">'+b('📢 呼び出し',isAuthed,'btn-secondary','tourCall('+c.r+','+c.h+')')
+    +b('📢 次の準備',isAuthed&&nx>=0,'btn-secondary','tourCallNext()')
     +b('結果を取り込む',isAuthed,'btn-success','tourCapture()')
     +b('大会に戻る',true,'btn-secondary',"switchTab('tour')")+'</div>';
 }
@@ -629,9 +635,9 @@ function tSay(lines){
   try{speechSynthesis.cancel();}catch(e){}
   speechBusy=true;setTimeout(()=>{speechBusy=false;nextSpeech();},IS_IOS?80:60);
 }
-function tourCall(ri,hi){if(!tour)return;var L=tCallLines(ri,hi);tSay(L);toast('📢 '+L.join(' '),5000);}
+function tourCall(ri,hi){if(!tour||!isAuthed)return;var L=tCallLines(ri,hi);tSay(L);toast('📢 '+L.join(' '),5000);}
 function tourCallNext(){
-  if(!tour||!tour.cur)return;
+  if(!tour||!tour.cur||!isAuthed)return;
   var L=tNextLines();
   if(!L){toast('ℹ️ このラウンドは、このヒートで最後です');return;}
   tSay(L);toast('📢 '+L.join(' '),5000);
