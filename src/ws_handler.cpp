@@ -264,8 +264,10 @@ static void onStationJoined(arduino_event_id_t, arduino_event_info_t info) {
     const uint8_t* mac = info.wifi_ap_staconnected.mac;
     uint16_t aid = info.wifi_ap_staconnected.aid;
     bool keepOut = false;
-    uint32_t now = millis();
     portENTER_CRITICAL(&heldMux);
+    // The time in here: a station held (loop task) after it was taken
+    // outside was "in the future", its hold taken as over.
+    uint32_t now = millis();
     for (int i = 0; i < kHeldMax; i++) {
         if (!held[i].used) continue;
         if (now - held[i].since >= kHoldOffMs) { held[i].used = false; continue; }
