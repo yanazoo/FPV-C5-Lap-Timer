@@ -382,13 +382,34 @@ async function tourUndo(){
   tour=tUnsnap();
   await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
 }
-async function tourQuit(){
-  tourLiveRound=-1;tourLiveOpen={};
-  if(!confirm('大会を終了して、記録を消します（SD に保存した CSV は残ります）。よろしいですか？'))return;
-  tour=null;await saveTour('大会を終了しました');renderTour();renderTourBanner();
+// Ending the tournament: the organiser picks how (tQuitHtml under the
+// buttons): keep it on the SD card (to take up again; a finished one's
+// results saved too), or end without saving (its copy on the card goes).
+var tQuitAsk=false;
+function tourQuit(){if(!tour||!isAuthed)return;tQuitAsk=!tQuitAsk;renderTour();}
+function tQuitHtml(){
+  if(!tQuitAsk||!isAuthed||!tour)return '';
+  var done=tour.stage==='done';
+  return '<div class="tr-quit" style="margin-top:10px;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf2)">'
+    +'<div style="font-weight:bold;margin-bottom:6px">大会を終了します。どうしますか？</div>'
+    +'<div style="display:flex;flex-direction:column;gap:6px">'
+    +'<button class="btn-success" onclick="tourEnd(true)">💾 '+(done?'結果を SD に保存して終了':'SD に残して終了（あとで再開できる）')+'</button>'
+    +'<button class="btn-danger" onclick="tourEnd(false)">🗑 保存しないで終了</button>'
+    +'<button class="btn-secondary" onclick="tQuitAsk=false;renderTour()">やめる（大会を続ける）</button></div>'
+    +'<div class="tr-step" style="margin-top:6px">'+(done?'「結果を SD に保存」は tour_日時.csv（SD タブの「大会結果」で見られます）。':'')+'「保存しないで終了」は、SD カードの途中経過も消します（前に「SD に保存」した結果の CSV は残ります）。</div></div>';
+}
+async function tourEnd(keep){
+  if(!tour||!isAuthed)return;
+  var t=tour,copy=t.created?'/tourp_'+Math.floor(t.created)+'.json':'';
+  if(keep&&t.stage==='done'&&!await tourSaveSd())return;
+  tour=null;
+  if(!await saveTour(keep?'大会を終了しました（SD カードに残しています）':'大会を終了しました（保存していません）')){tour=t;renderTour();return;}
+  tQuitAsk=false;tourLiveRound=-1;tourLiveOpen={};
+  if(!keep&&copy){try{await fetch('/api/sd/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:copy})});}catch(e){}}
+  renderTour();renderTourBanner();
 }
 async function tourSaveSd(){
-  if(!tour||!tour.final)return;
+  if(!tour||!tour.final)return false;
   var d=new Date(),st=d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);
   var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
   var hn=tHcList();
@@ -405,7 +426,8 @@ async function tourSaveSd(){
     if(r.ok&&typeof sdFileList!=='undefined'&&sdFileList&&!sdFileList.some(f=>f.name==='tour_'+st+'.csv')){
       sdFileList.push({name:'tour_'+st+'.csv',size:csv.length});delete tourPast['tour_'+st+'.csv'];renderTourFiles();
     }
-  }catch(e){toast('⚠️ 接続エラー');}
+    return r.ok;
+  }catch(e){toast('⚠️ 接続エラー');return false;}
 }
 
 // What a result meant: 勝ち上がり / ライフ-1 / 不戦勝 / 欠場 / 決勝 / 予選 (as in the CSV).
@@ -421,7 +443,7 @@ function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'�
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
 function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
-  if(!tour){el.innerHTML=(isAuthed?'<div id="tResume"></div>'+tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed){tDraftShow();tResumeCheck();}return;}
+  if(!tour){tQuitAsk=false;el.innerHTML=(isAuthed?'<div id="tResume"></div>'+tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed){tDraftShow();tResumeCheck();}return;}
   // viewers: this tournament's rules, open; the organiser's guide is for the organiser
   var done=tour.stage==='done';
   tIdleDrawn=tRaceIdle();
@@ -598,6 +620,7 @@ function tProgressHtml(){
   if(r.heats.some((x,hi)=>tCanAbs(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは入れ替えられません）。飛べない人は「欠場」（ライフ −1。もう一度押すと戻せます）。レース画面に設定中のヒートも、スタート前（やり直すときは「クリア」のあと）なら「欠場」を付け外しできます。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像（組み合わせ・結果）</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button>':'')+'</div>';
+  h+=tQuitHtml();
   if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カードにも写します（大会ごとに別のファイル）。タイマーから消えても、大会タブから選んで再開できます</div>';
   h+='</div>';
   if(tour.stage==='main'){
@@ -616,6 +639,7 @@ function tFinalHtml(){
   var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b>'+tNameBtn()+'<span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tNameForm()+tSteps()
     +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best,lives:tour.lives[id]||0,start:tStartLives(id)};}));
   h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 SD に保存</button><button class="btn-secondary" onclick="tourQuit()">新しい大会</button>':'')+'</div>';
+  h+=tQuitHtml();
   return h+'</div>';
 }
 
