@@ -87,13 +87,33 @@ static volatile uint32_t linkEpoch = 0;   // netLinkEpoch()
 // out in turn, so with 100 a forgotten one isn't given out again for a
 // long time; its device gets a new address when it next renews (its
 // connections come back in a few seconds).
+//
+// A netpack can have a fixed address (its own setting), which the timer is
+// then given as the netpack address. The 11 addresses left everything from
+// .13 up free for one; the 100 would reach it (a phone given the
+// netpack's address). That address is kept out: the range starts after it
+// (still 100 addresses). Read when the access point starts: changing the
+// netpack address later takes a restart (restarting the server here would
+// forget every lease).
 static void widenDhcpRange() {
     esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (!ap) return;
+    int first = AP_IP[3] + 1;
+    char host[sizeof elrsCfg.host];
+    {
+        Guard g;
+        snprintf(host, sizeof host, "%s", elrsCfg.host);
+    }
+    IPAddress np;
+    if (np.fromString(host) && np.type() == IPv4 && np[0] == AP_IP[0] && np[1] == AP_IP[1] && np[2] == AP_IP[2] &&
+        np[3] >= first && np[3] < first + DHCPS_MAX_LEASE) {
+        first = np[3] + 1;
+        Serial.printf("[WiFi] DHCP: the netpack's fixed address %s kept out of the range\n", np.toString().c_str());
+    }
     dhcps_lease_t lease = {};
     lease.enable = true;
-    lease.start_ip.addr = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], AP_IP[3] + 1);
-    lease.end_ip.addr   = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], AP_IP[3] + DHCPS_MAX_LEASE);
+    lease.start_ip.addr = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], first);
+    lease.end_ip.addr   = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], first + DHCPS_MAX_LEASE - 1);
     esp_netif_dhcps_stop(ap);
     esp_err_t set = esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_REQUESTED_IP_ADDRESS, &lease, sizeof lease);
     esp_err_t start = esp_netif_dhcps_start(ap);
