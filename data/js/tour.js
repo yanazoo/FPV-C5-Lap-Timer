@@ -830,11 +830,14 @@ function renderTourPastRound(live){
   var cur=live?tourLiveRound:tourPastRound,opn=live?tourLiveOpen:tourPastOpen,vR=live?'tourLiveRound':'tourPastRound',vO=live?'tourLiveOpen':'tourPastOpen',re='renderTourPastRound('+(live?'true':'')+')';
   var rd=t.rounds[cur];
   var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===cur?'now':'done')+'" style="cursor:pointer" onclick="'+vR+'='+i+';'+re+'">'+esc(x.name)+'</span>').join('')+'</div>';
+  // A picture of this round, or of one heat (the 🖼 dialog, already set).
+  var sdArg=live?'null':'tourPastSel',img=(k,hi)=>'tourImgOpen('+sdArg+',{kind:\''+k+'\',ri:'+cur+',hi:'+hi+'})';
   var nf=rd.heats.filter(Boolean).length;
-  h+='<div class="tr-step" style="margin-bottom:6px">'+esc(tPastRoundName(rd.name))+'：'+(nf?nf+' ヒート'+(nf<rd.heats.length?'（'+rd.heats.length+' ヒート中）':''):'まだ飛んだヒートはありません')+'</div>';
+  h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="tr-step" style="flex:1">'+esc(tPastRoundName(rd.name))+'：'+(nf?nf+' ヒート'+(nf<rd.heats.length?'（'+rd.heats.length+' ヒート中）':''):'まだ飛んだヒートはありません')+'</span>'
+    +(nf?'<button class="btn-secondary" style="font-size:12px;padding:4px 10px;white-space:nowrap" onclick="'+img('round',0)+'">🖼 このラウンドを画像に</button>':'')+'</div>';
   h+=rd.heats.map((hh,hi)=>{
     if(!hh)return '';
-    return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'</div>'
+    return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'<span style="flex:1"></span><button class="btn-secondary" style="font-size:12px;padding:3px 8px" title="このヒートを画像にします" onclick="'+img('heat',hi)+'">🖼 画像</button></div>'
       +hh.map((x,i)=>{var k=cur+'/'+hi+'/'+i,open=opn[k];
         return '<div class="tr-p"'+(x.lt.length?' style="cursor:pointer" onclick="'+vO+'[\''+k+'\']=!'+vO+'[\''+k+'\'];'+re+'"':'')+'><span class="tr-ch">'+(x.mark==='不戦勝'||x.mark==='欠場'?'—':(i+1)+' 位')+'</span><span>'+esc(x.name)+(x.lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span>'
           +'<span class="tr-step">'+(x.mark==='不戦勝'||x.mark==='欠場'?'':x.laps+' 周 '+(x.laps?fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''))+'</span><span>'+tPastMark(x.mark)+'</span></div>'
@@ -1188,7 +1191,7 @@ async function tImgSave(o,dest){
       var cv=tImgDraw(b.title,b.pages,i),blob=await new Promise(ok=>cv.toBlob(ok,'image/png'));
       cv.width=cv.height=1;   // let the memory go before the next page
       var name=b.base+(i?'_'+(i+1):'')+'.png';
-      if(dest!=='sd'){saved.push({name:name,url:URL.createObjectURL(blob)});continue;}
+      if(dest!=='sd'){saved.push({name:name,url:URL.createObjectURL(blob),blob:blob});continue;}
       var r=await fetch('/api/sd/upload?path='+encodeURIComponent('/'+name)+'&token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:blob});
       if(r.status===403){toast('🔒 ログインし直してください');return;}
       if(!r.ok){toast(r.status===503?'⚠️ SD カードがありません':r.status===413?'⚠️ 画像が大きすぎて保存できませんでした':'⚠️ 保存エラー',4000);return;}
@@ -1216,7 +1219,8 @@ function tImgRounds(){
 }
 function tImgDone(){return tourImgSel.sd?!!tourPast[tourImgSel.sd]:!!(tour&&tour.stage==='done');}
 function tImgCanSd(){return isAuthed&&sdPresent;}
-function tourImgOpen(sdName){
+// pre: {kind, ri, hi} to open with (the heat review's buttons).
+function tourImgOpen(sdName,pre){
   if(!sdName&&!tour)return;
   var dest='local';try{dest=localStorage.getItem('tourImgDest')||'local';}catch(e){}
   tourImgSel={sd:sdName||null,kind:'round',ri:0,hi:0,dest:dest};
@@ -1225,6 +1229,7 @@ function tourImgOpen(sdName){
   if(R.length)tourImgSel.ri=R[R.length-1].i;
   if(!sdName&&tour&&tour.stage!=='done'){var r=tour.rounds[tourImgSel.ri],c=tour.cur&&tour.cur.r===tourImgSel.ri?tour.cur.h:r?r.heats.findIndex(h=>!h.res):0;tourImgSel.hi=Math.max(0,c);}
   else if(R.length)tourImgSel.hi=R[R.length-1].hs[0];
+  if(pre){tourImgSel.kind=pre.kind;tourImgSel.ri=pre.ri;tourImgSel.hi=pre.hi;}
   tImgForm();document.getElementById('tourImgModal').style.display='flex';
 }
 function tImgForm(){
@@ -1259,13 +1264,27 @@ async function tImgGo(){
   if(b&&document.body.contains(b)){b.disabled=false;b.textContent='🖼 作る';}
 }
 // The pictures made for this phone: each to keep.
+// Sending them on (LINE, AirDrop, mail ...) from here, where the browser
+// shares files: only on a secure page (https), so not on the timer's own
+// http address; there the picture is saved first, then sent from Photos.
+var tourImgFiles=[];
+function tImgShareable(){
+  try{return !!(navigator.canShare&&tourImgFiles.length&&navigator.canShare({files:tourImgFiles}));}catch(e){return false;}
+}
+async function tImgShare(){
+  try{await navigator.share({files:tourImgFiles});}
+  catch(e){if(e&&e.name!=='AbortError')toast('⚠️ 送れませんでした。画像を保存してから送ってください',4000);}
+}
 function tImgShow(list){
   tImgFree();tourImgUrls=list.map(x=>x.url);
-  document.getElementById('tiBody').innerHTML='<div class="tr-step" style="margin-bottom:8px">📱 iPhone：画像を長押し →「写真に保存」。Android・PC：「⬇ 保存」。保存した画像は SNS や LINE でそのまま送れます。</div>'
+  tourImgFiles=[];try{tourImgFiles=list.map(x=>new File([x.blob],x.name,{type:'image/png'}));}catch(e){}
+  var share=tImgShareable();
+  document.getElementById('tiBody').innerHTML=(share?'<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn-success" onclick="tImgShare()">📤 送る（LINE など）</button></div>':'')
+    +'<div class="tr-step" style="margin-bottom:8px">📱 iPhone：画像を長押し →「写真に保存」'+(IS_IOS?'（長押しのメニューの「共有」から LINE などへそのまま送れます）':'')+'。Android・PC：「⬇ 保存」。保存した画像は SNS や LINE でそのまま送れます。</div>'
     +list.map(x=>'<div style="margin-bottom:12px"><img src="'+x.url+'" alt="'+esc(x.name)+'" style="width:100%;display:block;border:1px solid var(--bd);border-radius:6px;background:#fff">'
       +'<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><span class="res-muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(x.name)+'</span><a class="btn-secondary res-btn" href="'+x.url+'" download="'+esc(x.name)+'" style="text-decoration:none">⬇ 保存</a></div></div>').join('')
     +'<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn-secondary" onclick="tImgForm()">← 戻る</button><button class="btn-secondary" onclick="tourImgClose()">閉じる</button></div>';
   var box=document.querySelector('#tourImgModal .modal-box');if(box)box.scrollTop=0;
 }
-function tImgFree(){tourImgUrls.forEach(u=>URL.revokeObjectURL(u));tourImgUrls=[];}
+function tImgFree(){tourImgUrls.forEach(u=>URL.revokeObjectURL(u));tourImgUrls=[];tourImgFiles=[];}
 function tourImgClose(){tImgFree();var m=document.getElementById('tourImgModal');if(m)m.style.display='none';}
