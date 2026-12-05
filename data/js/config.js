@@ -271,13 +271,15 @@ async function onChSelectChange(sel){
   await postSlots(newSlots);
 }
 
+// false: not changed (said).
 async function postSlots(newSlots,msg){
   try{
     var r=await fetch('/api/active',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slots:newSlots})});
-    if(!r.ok){toast('⚠️ 保存エラー');return;}
+    if(!r.ok){toast('⚠️ 保存エラー');return false;}
     activeSlotsLocal=newSlots;await loadRoster();buildRaceCards();buildCalibCards();
     if(msg)toast(msg);
-  }catch(e){toast('⚠️ 接続エラー');}
+    return true;
+  }catch(e){toast('⚠️ 接続エラー');return false;}
 }
 
 // cand: a radio from the unregistered list (its VTX goes in, and the bind
