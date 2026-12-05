@@ -539,7 +539,7 @@ function tProgressHtml(){
   // The heats flown so far, by round (the same view as under the final
   // standings): drawn on its own (renderTourPastRound), so opening a round
   // or a pilot's laps stays open when the page is drawn again.
-  if(tour.rounds.some(x=>x.heats.some(y=>y.res)))h+=tReviewCard();
+  h+=tReviewCard();
   return h;
 }
 function tFinalHtml(){
@@ -820,23 +820,24 @@ async function openTourFile(name){
 }
 // The SD tournament's heats, one round at a time (as on the tournament tab).
 var tourPastRound=0,tourPastOpen={};
-var tourLiveRound=-1,tourLiveOpen={};   // the same, under this tournament's final standings (-1: the final)
+var tourLiveRound=-1,tourLiveN=0,tourLiveOpen={};   // the same, under this tournament's final standings (-1: the final)
 function tPastRoundName(n){return n.replace(/^R(\d+)$/,'ラウンド $1');}
 function tPastMark(m){if(m==='欠場')return '<span class="tr-out">欠場</span>';return m==='勝ち上がり'||m==='不戦勝'?'<span class="tr-adv">'+(m==='不戦勝'?'不戦勝':'✓')+'</span>':m==='ライフ-1'?'<span class="tr-out">−1</span>':'';}
 function renderTourPastRound(live){
   var el=document.getElementById(live?'tpLive':'tpRounds'),t=live?(tour&&tLivePast()):tourPast[tourPastSel];if(!el||!t||!t.rounds.length)return;
-  // At first (or out of range): the last round with a heat flown.
-  if(live&&!(tourLiveRound>=0&&tourLiveRound<t.rounds.length)){tourLiveRound=t.rounds.length-1;while(tourLiveRound>0&&!t.rounds[tourLiveRound].heats.some(Boolean))tourLiveRound--;}
+  // At first (or out of range): the round now.
+  // and when a new round has begun, that round
+  if(live&&(t.rounds.length!==tourLiveN||!(tourLiveRound>=0&&tourLiveRound<t.rounds.length))){tourLiveRound=t.rounds.length-1;tourLiveN=t.rounds.length;}
   var cur=live?tourLiveRound:tourPastRound,opn=live?tourLiveOpen:tourPastOpen,vR=live?'tourLiveRound':'tourPastRound',vO=live?'tourLiveOpen':'tourPastOpen',re='renderTourPastRound('+(live?'true':'')+')';
   var rd=t.rounds[cur];
   var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===cur?'now':'done')+'" style="cursor:pointer" onclick="'+vR+'='+i+';'+re+'">'+esc(x.name)+'</span>').join('')+'</div>';
   // A picture of this round, or of one heat (the 🖼 dialog, already set).
   var sdArg=live?'null':'tourPastSel',img=(k,hi)=>'tourImgOpen('+sdArg+',{kind:\''+k+'\',ri:'+cur+',hi:'+hi+'})';
   var nf=rd.heats.filter(Boolean).length;
-  h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="tr-step" style="flex:1">'+esc(tPastRoundName(rd.name))+'：'+(nf?nf+' ヒート'+(nf<rd.heats.length?'（'+rd.heats.length+' ヒート中）':''):'まだ飛んだヒートはありません')+'</span>'
-    +(nf?'<button class="btn-secondary" style="font-size:12px;padding:4px 10px;white-space:nowrap" onclick="'+img('round',0)+'">🖼 このラウンドを画像に</button>':'')+'</div>';
+  h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="tr-step" style="flex:1">'+esc(tPastRoundName(rd.name))+'：'+(live?rd.heats.length+' ヒート'+(nf<rd.heats.length?'（終了 '+nf+'）':''):nf+' ヒート')+'</span>'
+    +'<button class="btn-secondary" style="font-size:12px;padding:4px 10px;white-space:nowrap" onclick="'+img('round',0)+'">🖼 このラウンドを画像に</button></div>';
   h+=rd.heats.map((hh,hi)=>{
-    if(!hh)return '';
+    if(!hh)return live?tReviewWaitHtml(cur,hi,img):'';
     return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'<span style="flex:1"></span><button class="btn-secondary" style="font-size:12px;padding:3px 8px" title="このヒートを画像にします" onclick="'+img('heat',hi)+'">🖼 画像</button></div>'
       +hh.map((x,i)=>{var k=cur+'/'+hi+'/'+i,open=opn[k];
         return '<div class="tr-p"'+(x.lt.length?' style="cursor:pointer" onclick="'+vO+'[\''+k+'\']=!'+vO+'[\''+k+'\'];'+re+'"':'')+'><span class="tr-ch">'+(x.mark==='不戦勝'||x.mark==='欠場'?'—':(i+1)+' 位')+'</span><span>'+esc(x.name)+(x.lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span>'
@@ -845,6 +846,14 @@ function renderTourPastRound(live){
       }).join('')+'</div>';
   }).join('');
   el.innerHTML=h;
+}
+// A heat of this tournament not flown yet, in the review: its pilots (the
+// channel, lives, 欠場) and where it stands.
+function tReviewWaitHtml(ri,hi,img){
+  var r=tour&&tour.rounds[ri],h=r&&r.heats[hi];if(!h)return '';
+  var cur=tIsCur(ri,hi),next=ri===tour.rounds.length-1&&r.heats.findIndex(x=>!x.res)===hi;
+  return '<div class="tr-heat"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b><span class="tr-tag'+(cur||next?' next':'')+'">'+(cur?'レース画面に設定中':next?'次':'待ち')+'</span><span style="flex:1"></span><button class="btn-secondary" style="font-size:12px;padding:3px 8px" title="このヒートの組み合わせを画像にします" onclick="'+img('heat',hi)+'">🖼 画像</button></div>'
+    +h.pilots.map(id=>{var f=tFreq(id),ab=tAbs(h,id);return '<div class="tr-p"'+(ab?' style="opacity:.55"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(tName(id))+tHc(id)+'</span><span>'+(r.kind==='qual'?'':tLife(tour.lives[id],tour.cfg.lives))+'</span><span>'+(ab?'<span class="tr-out">欠場</span>':'')+'</span></div>';}).join('')+'</div>';
 }
 function closeTourFile(){tourPastSel=null;var b=document.getElementById('tourFileDetail');if(b)b.style.display='none';renderTourFiles();}
 
