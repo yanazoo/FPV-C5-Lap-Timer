@@ -508,7 +508,7 @@ function checkFinished(p,finished){
   if(finished){
     ensureAudio();sfx.finish();
     if(voiceEnabled&&announceMode!=='beep'&&announceMode!=='none'){
-      var u=new SpeechSynthesisUtterance(getSpokenName(p)+'、フィニッシュ');u.lang='ja-JP';u.rate=speechRate;speechSynthesis.speak(u);
+      speak(getSpokenName(p)+'、フィニッシュ');   // after the lap call, through the queue
     }
   }
 }

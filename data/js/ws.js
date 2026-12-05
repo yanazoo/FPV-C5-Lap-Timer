@@ -369,11 +369,11 @@ function applyLap(d,quiet){
   updateRaceCard(p);addLapRow(p,lapMs,_cum,quiet);
   renderRanking();
   if(quiet)return;
-  checkFinished(p,d.finished);
   // No lap tone: a lap is recorded as the pilot leaves the gate, so the
   // gate exit tone (RotorHazard style) marks it, and the voice calls it.
   // A best-lap fanfare (the same "piro" notes) is gone too.
   speak(buildSpeech(p,p.lapCount,lapMs));
+  checkFinished(p,d.finished);   // "…、フィニッシュ" after the lap time
 }
 
 // Take the race's laps from the timer and redraw them (after connecting or

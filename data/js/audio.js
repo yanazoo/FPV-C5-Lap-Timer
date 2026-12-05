@@ -94,13 +94,13 @@ var sfx={
   exit:  (slot)=>{rhBeep(35,chTone(slot),BEEP_VOL,'sawtooth',0.02);rhBeepAt(70,35,chTone(slot),BEEP_VOL,'sawtooth');}
 };
 
-var speechQ=[],speechBusy=false,speechWarmedUp=false,lastSpeechStart=0;
-// The utterance the queue is saying now: {u, at, softMs, hardMs}. Kept here
+var speechQ=[],speechBusy=false,speechWarmedUp=false;
+// The utterance the queue is saying now: {u, text, at, softMs, hardMs}. Kept here
 // until it ends: an utterance nothing refers to can be dropped by the
 // browser before it has been said (and its onend never comes).
 var speechCur=null;
 // The speech-engine workarounds below (resume a "paused" engine, the
-// keep-alive, the silent first utterance) are for iOS only: Chrome on a
+// silent first utterance) are for iOS only: Chrome on a
 // PC can report paused just as an utterance starts and restarts it on
 // resume(), so レディ was said twice there.
 var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -113,22 +113,21 @@ var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='
 // lap calls went missing.
 setInterval(()=>{
   if(typeof speechSynthesis==='undefined')return;
-  if(IS_IOS&&speechSynthesis.paused)speechSynthesis.resume();
   var c=speechCur;if(!c)return;
   var el=Date.now()-c.at;
   if(el>c.hardMs)speechDone(c,true);
   else if(el>c.softMs&&!speechSynthesis.speaking&&!speechSynthesis.pending)speechDone(c,false);
 },200);
-// iOS keep-alive: nudge a long-running utterance so the engine doesn't
-// silently stall (well-known iOS Safari TTS bug). iOS only: Chrome on a PC
-// restarts the utterance on resume(), and "レディ" (which the queue's
-// lastSpeechStart didn't cover) was then said twice.
-setInterval(()=>{
-  if(typeof speechSynthesis==='undefined'||!IS_IOS)return;
-  if(speechSynthesis.speaking&&Date.now()-lastSpeechStart>8000){
-    try{speechSynthesis.pause();speechSynthesis.resume();}catch(e){}
-  }
-},5000);
+// No keep-alive (pause() + resume() on a long utterance) and no resume()
+// while something is being said: iOS, after a long session, can report
+// "paused" or "speaking" wrongly, and resume() then says the current
+// utterance again from the start over the one still playing (an echo, or
+// a lap time said twice). An utterance that hangs is cancelled by the
+// watchdog above instead. resume() only when the engine is quiet: see
+// speechUnpause.
+function speechUnpause(){
+  if(IS_IOS&&speechSynthesis.paused&&!speechSynthesis.speaking&&!speechSynthesis.pending){try{speechSynthesis.resume();}catch(e){}}
+}
 // Back on screen (the phone was locked, another app or tab was in front).
 // iOS's engine is often stuck by then: speak() is accepted and nothing is
 // heard. Clear it, drop the calls that piled up meanwhile (they are old
@@ -236,7 +235,7 @@ function warmSpeech(){
     // A real (silent) word: iOS doesn't count an empty utterance.
     var u=new SpeechSynthesisUtterance('あ');u.lang='ja-JP';u.volume=0;u.rate=2;
     var v=getJaVoice();if(v)u.voice=v;
-    lastSpeechStart=Date.now();speechSynthesis.speak(u);speechWarmedUp=true;
+    speechSynthesis.speak(u);speechWarmedUp=true;
   }catch(e){}
 }
 function announceStart(then){
@@ -250,8 +249,8 @@ function announceStart(then){
     u.lang='ja-JP';u.rate=speechRate;
     var jaVoice=getJaVoice();if(jaVoice)u.voice=jaVoice;
     u.onend=finish;u.onerror=finish;
-    if(IS_IOS&&speechSynthesis.paused)speechSynthesis.resume();
-    lastSpeechStart=Date.now();speechSynthesis.speak(u);
+    speechUnpause();
+    speechSynthesis.speak(u);
   }catch(e){finish();return;}
   poll=setInterval(()=>{if(performance.now()-started>400&&!speechSynthesis.speaking)finish();},100);
   cap=setTimeout(finish,2500);
@@ -278,6 +277,8 @@ function sayNow(text){
 function speak(text){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep')return;
   if(typeof speechSynthesis==='undefined')return;
+  // The same call twice in a row (one lap reaching this page twice): once.
+  if((speechCur&&speechCur.text===text)||speechQ.indexOf(text)>=0)return;
   if(speechQ.length<8)speechQ.push(text);
   if(!speechBusy)nextSpeech();
 }
@@ -302,13 +303,12 @@ function nextSpeech(){
   // cancel and go on.
   var rate=Math.max(0.5,speechRate);
   var estMs=Math.max(900,text.length*200/rate);
-  var c={u:u,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
+  var c={u:u,text:text,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
   speechCur=c;
   u.onend=()=>speechDone(c,false);
   u.onerror=()=>speechDone(c,false);
-  lastSpeechStart=c.at;
   try{
-    if(IS_IOS&&speechSynthesis.paused)speechSynthesis.resume();
+    speechUnpause();
     speechSynthesis.speak(u);
   }catch(e){speechDone(c,false);}
 }
@@ -332,7 +332,7 @@ function testVoice(){
     var u=new SpeechSynthesisUtterance('テスト、1分23秒4');u.lang='ja-JP';u.rate=speechRate;
     var jaVoice=getJaVoice();
     if(jaVoice)u.voice=jaVoice;
-    lastSpeechStart=Date.now();speechSynthesis.speak(u);
+    speechSynthesis.speak(u);
   }
 }
 function toggleVoice(){
@@ -349,7 +349,7 @@ function toggleVoice(){
       var u=new SpeechSynthesisUtterance('音声オン');
       u.lang='ja-JP';u.rate=speechRate;u.volume=0.5;
       var jaVoice=getJaVoice();if(jaVoice)u.voice=jaVoice;
-      lastSpeechStart=Date.now();speechSynthesis.speak(u);
+      speechSynthesis.speak(u);
       speechWarmedUp=true;
     }catch(e){}
   }else{
