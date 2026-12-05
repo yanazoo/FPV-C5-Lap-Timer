@@ -58,7 +58,7 @@ function renderRoster(){
           +'<button onclick="cancelEdit()" class="btn-secondary" style="font-size:11px;padding:3px 9px">×</button>'
         +'</div>';
     } else {
-      var chOpts='<option value="-1"'+(r.activeSlot<0?' selected':'')+'>未割当</option>';
+      var chOpts='<option value="-1"'+(r.activeSlot<0?' selected':'')+'>未割当</option><option value="-2">自動割当</option>';
       for(var ch=0;ch<N;ch++)chOpts+='<option value="'+ch+'"'+(r.activeSlot===ch?' selected':'')+'>Ch'+(ch+1)+'</option>';
       var activeBadge=r.activeSlot>=0?'<span class="active-badge '+PCLS[r.activeSlot]+'">Ch'+(r.activeSlot+1)+'</span>':'';
       var warn=(r.activeSlot>=0&&dup[r.activeSlot])?'<span class="warn-badge" title="同じ周波数のパイロットがいます">⚠ 周波数重複</span>':'';
@@ -265,6 +265,20 @@ function validPilot(p){
 
 async function onChSelectChange(sel){
   var rid=parseInt(sel.dataset.rid), newCh=parseInt(sel.value);
+  // 自動割当: the first free channel (one already on a channel stays there).
+  if(newCh===-2){
+    var cur=activeSlotsLocal.indexOf(rid);
+    if(cur>=0&&cur<N){sel.value=String(cur);toast('ℹ️ すでに Ch'+(cur+1)+' に入っています');return;}
+    newCh=-1;
+    for(var k=0;k<N;k++)if(!rosterById[activeSlotsLocal[k]]){newCh=k;break;}
+    if(newCh<0){sel.value='-1';toast('⚠️ 空きチャンネルがありません',4000);return;}
+    var me=rosterById[rid],clash=false;
+    for(var k=0;k<N;k++){var o=rosterById[activeSlotsLocal[k]];if(o&&me&&me.freq&&o.freq===me.freq)clash=true;}
+    var ns=activeSlotsLocal.slice();ns[newCh]=rid;
+    if(!await postSlots(ns,'✓ '+(me?me.name:'#'+rid)+' を Ch'+(newCh+1)+' に入れました'))sel.value='-1';
+    else if(clash)toast('⚠ 同じ周波数のパイロットがほかのチャンネルにいます',4000);
+    return;
+  }
   var newSlots=activeSlotsLocal.slice();
   for(var i=0;i<N;i++)if(newSlots[i]===rid)newSlots[i]=-1;
   if(newCh>=0)newSlots[newCh]=rid;
