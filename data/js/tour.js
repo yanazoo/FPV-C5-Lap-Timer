@@ -639,7 +639,7 @@ function tProgressHtml(){
 function tFinalHtml(){
   var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b>'+tNameBtn()+'<span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tNameForm()+tSteps()
     +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best,lives:tour.lives[id]||0,start:tStartLives(id)};}));
-  h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 CSVで保存</button><button class="btn-secondary" onclick="tourQuit()">終了</button>':'')+'</div>';
+  h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">終了</button>':'')+'</div>';
   return h+'</div>';
 }
 
@@ -817,7 +817,7 @@ function tGuideHtml(){
       '次のヒートの「📢 呼び出し」でパイロットを呼び、「▶ このヒートを開始」でレース画面に設定。',
       'レース画面の「📢 次の準備」で、次のヒートの人に準備してもらう。',
       'スタート → 全員ゴールしたらストップ →「結果を取り込む」。',
-      '全部のヒートが終わると、次のラウンドが自動で組まれます。最後に「💾 CSVで保存」。'])
+      '全部のヒートが終わると、次のラウンドが自動で組まれます。最後に「終了」→「結果を保存して終了」。'])
     +'<b style="color:var(--tx);display:block;margin-top:8px">ルール</b>'+li([
       'ヒートで上位に入れないとライフ −1、0 で敗退（ハンデの人は少ないライフから）。',
       '順位は 周回数 → トータルタイム → ベストラップ の順で決めます。',
@@ -832,7 +832,7 @@ function tGuideHtml(){
     +'</div></details></div>';
 }
 
-// ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "CSVで保存") ──
+// ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "結果を保存して終了") ──
 var TOUR_FILE=/^tour_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\.csv$/;
 var tourPast={};          // file name -> parsed
 var tourPastSel=null;     // the one shown
@@ -882,7 +882,7 @@ function renderTourFiles(){
   var el=document.getElementById('tourFilesList');if(!el)return;
   var files=tourFiles(),cnt=document.getElementById('tourFilesCount');
   if(cnt)cnt.textContent=files.length?files.length+' 件':'';
-  if(!files.length){el.innerHTML='<p class="res-muted">保存された大会はありません（大会タブの最終順位で「💾 CSVで保存」）</p>';return;}
+  if(!files.length){el.innerHTML='<p class="res-muted">保存された大会はありません（大会タブの最終順位で「終了」→「結果を保存して終了」）</p>';return;}
   var missing=[];
   el.innerHTML=files.map(f=>{
     var t=tourPast[f.name];if(!t)missing.push(f.name);

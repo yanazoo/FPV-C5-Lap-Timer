@@ -1090,7 +1090,7 @@ async function fwPickWrite(){
   }catch(e){fwSay('⚠ '+e,'var(--warn)');}
 }
 // The web UI's flash (LittleFS) is written over: the tournament kept there goes too.
-function fwTourNote(){return typeof tour!=='undefined'&&tour?'\n\n大会タブの記録は消えます（終わった大会は先に「CSVで保存」できます）。':'';}
+function fwTourNote(){return typeof tour!=='undefined'&&tour?'\n\n大会タブの記録は消えます（終わった大会は先に「終了」→「結果を保存して終了」で保存できます）。':'';}
 async function fwUpload(){
   var fw=document.getElementById('fwFile').files[0],fs=document.getElementById('fsFile').files[0];
   if(!fw&&!fs){fwSay('ファイルを選んでください','var(--warn)');return;}
