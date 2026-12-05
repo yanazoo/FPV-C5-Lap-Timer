@@ -567,7 +567,12 @@ void elrsLapEdit(int slot, int laps, int position, uint32_t bestMs, bool finishe
     post(e);
 }
 
-bool elrsLinkWatch() { return enabled && bridgeLinkWatch && millis() - watchAckAt < WATCH_ACK_MS; }
+// The answer's time first, then the clock: from another task, an answer
+// that came in between would otherwise be "in the future" (a huge age).
+bool elrsLinkWatch() {
+    uint32_t at = watchAckAt;
+    return enabled && bridgeLinkWatch && millis() - at < WATCH_ACK_MS;
+}
 
 ElrsStatus elrsStatus() {
     portENTER_CRITICAL(&stMux);

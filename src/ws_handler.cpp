@@ -35,6 +35,7 @@ static constexpr uint32_t kHelloGraceMs   = 3000;   // time a new client has to 
 struct WsClient {
     uint32_t id;
     uint32_t since;
+    uint32_t ip;        // the browser's address (taken as it connected)
     int8_t   session;   // -1 viewer, else index into sessions
 };
 struct Session {
@@ -47,11 +48,11 @@ static WsClient wsClients[kMaxClients];
 static int      wsIdCount = 0;
 static Session  sessions[kMaxSessions];
 
-static void rememberClient(uint32_t id, bool on) {
+static void rememberClient(uint32_t id, bool on, uint32_t ip = 0) {
     portENTER_CRITICAL(&idMux);
     int i = 0;
     while (i < wsIdCount && wsClients[i].id != id) ++i;
-    if (on && i == wsIdCount && wsIdCount < kMaxClients) wsClients[wsIdCount++] = {id, millis(), -1};
+    if (on && i == wsIdCount && wsIdCount < kMaxClients) wsClients[wsIdCount++] = {id, millis(), ip, -1};
     if (!on && i < wsIdCount) {
         int8_t sess = wsClients[i].session;
         if (sess >= 0) sessions[sess].lastSeen = millis();   // grace starts now
@@ -59,6 +60,28 @@ static void rememberClient(uint32_t id, bool on) {
     }
     portEXIT_CRITICAL(&idMux);
 }
+
+// ── The library's client list, held ────────────────────────────────────────
+// A client found with ws.client(id) is a plain pointer into the library's
+// list, and the network task (the other core) deletes a client from that
+// list the moment it disconnects: used afterwards from this task (loop) it
+// was memory already freed, a crash now and then over a long day. Sending
+// and closing by id (ws.text(id, ...), ws.close(id, ...)) holds the list's
+// lock. The telemetry also needs each client's queue length, which has no
+// call by id: it holds that lock itself. The lock is private; an explicit
+// template instantiation may name a private member (C++ [temp.spec]), and
+// that gives this file its address. The library's version is pinned
+// (platformio.ini): a change there is a build error here, not a surprise.
+namespace {
+using WsLockPtr = asyncsrv::mutex_type AsyncWebSocket::*;
+struct WsLockTag {
+    friend WsLockPtr wsLockPtr(WsLockTag);
+};
+template <WsLockPtr P> struct WsLockOf {
+    friend WsLockPtr wsLockPtr(WsLockTag) { return P; }
+};
+template struct WsLockOf<&AsyncWebSocket::_ws_clients_lock>;
+}  // namespace
 
 static int findSession(const char* token) {
     if (!token || strlen(token) != 16) return -1;
@@ -114,10 +137,7 @@ void wsLogout(const String& token) {
             if (wsClients[c].session == s) wsClients[c].session = -1, ids[n++] = wsClients[c].id;
     }
     portEXIT_CRITICAL(&idMux);
-    for (int i = 0; i < n; i++) {
-        AsyncWebSocketClient* c = ws.client(ids[i]);
-        if (c) c->text(R"({"type":"hello","admin":false})");
-    }
+    for (int i = 0; i < n; i++) ws.text(ids[i], R"({"type":"hello","admin":false})");
 }
 
 bool wsTokenValid(const String& token) {
@@ -175,6 +195,11 @@ void wsLoop(uint32_t now) {
     uint32_t kick[kMaxClients];
     int nKick = 0;
     portENTER_CRITICAL(&idMux);
+    // The time again, here: a browser that connected (the network task)
+    // after `now` was taken has `since` later than it, and its age came
+    // out huge: counted as a viewer past its hello grace, and one viewer
+    // too many closed.
+    now = millis();
     for (int c = 0; c < wsIdCount; c++)
         if (wsClients[c].session >= 0) sessions[wsClients[c].session].lastSeen = now;
     // Viewers that had time to say hello, oldest first.
@@ -196,11 +221,8 @@ void wsLoop(uint32_t now) {
     }
     portEXIT_CRITICAL(&idMux);
     for (int i = 0; i < nKick; i++) {
-        AsyncWebSocketClient* c = ws.client(kick[i]);
-        if (c) {
-            Serial.printf("[WS] viewer #%lu closed (more than %d viewers)\n", (unsigned long)kick[i], limit);
-            c->close(4001, "viewers full");
-        }
+        Serial.printf("[WS] viewer #%lu closed (more than %d viewers)\n", (unsigned long)kick[i], limit);
+        ws.close(kick[i], 4001, "viewers full");
     }
 }
 
@@ -268,21 +290,15 @@ static void keepRoomForNetpack(uint32_t now) {
     esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (!ap || esp_netif_dhcps_get_clients_by_mac(ap, n, pairs) != ESP_OK) return;
     // Browser addresses: admins (kept) and viewers.
-    uint32_t ids[kMaxClients];
-    bool adminOf[kMaxClients];
-    int nc = 0;
-    portENTER_CRITICAL(&idMux);
-    for (int c = 0; c < wsIdCount; c++) ids[nc] = wsClients[c].id, adminOf[nc++] = wsClients[c].session >= 0;
-    portEXIT_CRITICAL(&idMux);
     uint32_t adminIp[kMaxClients], viewerIp[kMaxClients];
     int na = 0, nv = 0;
-    for (int c = 0; c < nc; c++) {
-        AsyncWebSocketClient* cl = ws.client(ids[c]);
-        if (!cl) continue;
-        uint32_t ip = (uint32_t)cl->remoteIP();
-        if (adminOf[c]) adminIp[na++] = ip;
-        else viewerIp[nv++] = ip;
+    portENTER_CRITICAL(&idMux);
+    for (int c = 0; c < wsIdCount; c++) {
+        if (!wsClients[c].ip) continue;
+        if (wsClients[c].session >= 0) adminIp[na++] = wsClients[c].ip;
+        else viewerIp[nv++] = wsClients[c].ip;
     }
+    portEXIT_CRITICAL(&idMux);
     uint32_t netpack = elrsNetpackIp();
     int pick = -1;
     bool pickIsViewer = true;
@@ -320,9 +336,12 @@ void wsTelemetry(const String& msg) {
     portEXIT_CRITICAL(&idMux);
     if (!n) return;
     auto buf = std::make_shared<std::vector<uint8_t>>(msg.begin(), msg.end());
-    for (int i = 0; i < n; ++i) {
-        AsyncWebSocketClient* c = ws.client(ids[i]);
-        if (c && c->status() == WS_CONNECTED && c->queueLen() < 4) c->text(buf);
+    // The list held (see WsLockOf): no client is deleted while it is used.
+    asyncsrv::lock_guard_type lock(ws.*wsLockPtr(WsLockTag{}));
+    for (AsyncWebSocketClient& c : ws.getClients()) {
+        bool admin = false;
+        for (int i = 0; i < n && !admin; ++i) admin = ids[i] == c.id();
+        if (admin && c.status() == WS_CONNECTED && c.queueLen() < 4) c.text(buf);
     }
 }
 void wsText(const char* msg)   { ws.textAll(msg); }
@@ -420,7 +439,10 @@ static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventTyp
         return;
     }
     if (evType != WS_EVT_CONNECT) return;
-    rememberClient(client->id(), true);
+    rememberClient(client->id(), true, (uint32_t)client->remoteIP());
+    // This runs with the library's client list locked, and takes gLock
+    // below: nothing may send on the WebSocket (ws.*) while holding gLock,
+    // or that task and this one would wait for each other for good.
     JsonDocument doc;
     {
         Guard g;

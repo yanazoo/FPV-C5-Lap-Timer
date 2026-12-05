@@ -20,6 +20,13 @@ volatile uint32_t lastSampleMs[8];
 volatile uint32_t counts[8];
 volatile uint16_t enterCounts[8], exitCounts[8];
 volatile uint16_t rates[8];
+// Online and state as the link task last saw them (under mux). Asked from
+// another task, c5.online(micros()) read micros() first; the link task
+// could then hear the C5 (a later time) before online() read it back, and
+// the C5 counted as gone for that look: the buzzer's "C5 lost" and "back"
+// and OFFLINE on the pages, now and then, for no reason.
+bool linkOnline = false;
+char linkState[12] = "OFFLINE";
 
 void writeToC5(void*, const uint8_t* data, size_t len) { Serial1.write(data, len); }
 
@@ -73,8 +80,10 @@ void onSample(void*, const c5host::Sample& s) {
     if (wasInside && !isInside) exitCounts[s.slot] = exitCounts[s.slot] + 1;
     if (!passEnded) return;
     // The peak's time on the C5's clock, mapped by c5host onto micros();
-    // move it onto millis() so the race logic works on one clock.
-    uint32_t agoMs = (micros() - passUs) / 1000;
+    // move it onto millis() so the race logic works on one clock. A peak
+    // mapped a moment past now is now (not 71 minutes ago).
+    int32_t agoUs = (int32_t)(micros() - passUs);
+    uint32_t agoMs = agoUs > 0 ? (uint32_t)agoUs / 1000 : 0;
     C5Pass p = {s.slot, millis() - agoMs, peak};
     xQueueSend(passQ, &p, 0);   // never block the UART reader
 }
@@ -119,6 +128,13 @@ void linkTask(void*) {
             avail -= (int)got;
         }
         c5.tick(micros());
+        bool on = c5.online(micros());
+        char state[sizeof linkState];
+        strlcpy(state, on ? c5.state() : "OFFLINE", sizeof state);
+        portENTER_CRITICAL(&mux);
+        linkOnline = on;
+        memcpy(linkState, state, sizeof state);
+        portEXIT_CRITICAL(&mux);
         // Channels without readings: their cells are cleared here too.
         if (recOn && recBuf) {
             uint32_t i = (millis() - recStart) / C5_REC_MS;
@@ -246,9 +262,11 @@ C5SlotLive c5Live(int slot) {
 
 C5Status c5Status() {
     C5Status s;
-    s.online = c5.online(micros());
+    portENTER_CRITICAL(&mux);
+    s.online = linkOnline;
+    memcpy(s.state, linkState, sizeof s.state);
+    portEXIT_CRITICAL(&mux);
     s.scanning = c5.scanning();
-    snprintf(s.state, sizeof s.state, "%s", s.online ? c5.state() : "OFFLINE");
     s.firmware = c5.firmware();
     s.gain = c5.reportedGain();
     const c5host::Counters& n = c5.counters();

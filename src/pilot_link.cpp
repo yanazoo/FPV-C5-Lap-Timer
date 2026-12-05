@@ -242,6 +242,12 @@ void pilotLinkLoop(uint32_t now) {
         int r = findRadio(uids[i]);
         if (r >= 0) links[i] = radios[r].link, vtx[i] = radios[r].vtx, heard[i] = true;
     }
+    // The links are judged at a time no report copied here is later than.
+    // `now` was taken before the work above; a report the ELRS task (the
+    // other core) stored meanwhile was "in the future", its age a huge
+    // number: the pilot counted as unlinked, was taken off the channel and
+    // put back half a second later (in a race, its passes meanwhile lost).
+    uint32_t linkNow = millis();
     portEXIT_CRITICAL(&mux);
 
     uint8_t wait[MAX_REGISTERED] = {};
@@ -266,18 +272,18 @@ void pilotLinkLoop(uint32_t now) {
     // Otherwise every pilot would leave their channel, their links unheard.
     if (settled && mode != ASSIGN_MANUAL) {
         if (!busy) {
-            changed = autoassign::plan(now, pilots, links, n, active, wait, res);
+            changed = autoassign::plan(linkNow, pilots, links, n, active, wait, res);
         } else if (mode == ASSIGN_AUTO_RACE) {
             // No "some radio reports" condition here: a radio whose aircraft
             // is off stops reporting, and with nobody else on the air that
             // kept the pilot on the channel. The bridge itself is known to
             // be there from its watch answers (settled).
-            changed = autoassign::planRace(now, pilots, links, n, active, owner, wait, rr);
+            changed = autoassign::planRace(linkNow, pilots, links, n, active, owner, wait, rr);
         }
     }
     for (int i = 0; i < n; i++) {
         pstate[i].heard = heard[i];
-        pstate[i].linked = autoassign::linked(links[i], now);
+        pstate[i].linked = autoassign::linked(links[i], linkNow);
         pstate[i].lq = links[i].lq;
         pstate[i].wait = wait[i];
         pstate[i].vtx = vtx[i];
@@ -322,7 +328,7 @@ int pilotRaceOwner(int slot) {   // caller holds gLock
 }
 
 void pilotLinkToJson(JsonObject el, JsonArray links, JsonArray cand) {
-    uint32_t now = millis();
+    uint32_t now;
     uint8_t uids[MAX_REGISTERED][6], rd[6];
     bool rdOn;
     int n;
@@ -347,6 +353,7 @@ void pilotLinkToJson(JsonObject el, JsonArray links, JsonArray cand) {
     portENTER_CRITICAL(&mux);
     memcpy(copy, radios, sizeof copy);
     at = lastReportAt;
+    now = millis();   // with the copy: no report in it is later (see pilotLinkLoop)
     portEXIT_CRITICAL(&mux);
     // Seconds since the bridge last reported a radio (-1: never).
     el["linkAge"] = at ? (int)((now - at) / 1000) : -1;
