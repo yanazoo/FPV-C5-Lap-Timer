@@ -392,10 +392,10 @@ function tourQuit(){
   var bt=(f,t)=>'<button class="btn-secondary" style="width:100%;padding:9px 0" onclick="'+f+'">'+t+'</button>';
   m.innerHTML='<div class="modal-box"><h3>大会を終了</h3><p>どうしますか？</p>'
     +'<div style="display:flex;flex-direction:column;gap:8px">'
-    +bt('tourEnd(true)','💾 '+(done?'結果を SD に保存して終了':'SD に残して終了（あとで再開できる）'))
-    +bt('tourEnd(false)','🗑 保存しないで終了')
-    +bt('tQuitClose()','やめる（大会を続ける）')+'</div>'
-    +'<p style="margin:10px 0 0">'+(done?'「結果を SD に保存」は tour_日時.csv（SD タブの「大会結果」で見られます）。':'')+'「保存しないで終了」は、SD カードの途中経過も消します（前に「SD に保存」した結果の CSV は残ります）。</p></div>';
+    +bt('tourEnd(true)',done?'結果を保存して終了':'SD に残して終了')
+    +bt('tourEnd(false)','保存しないで終了')
+    +bt('tQuitClose()','キャンセル')+'</div>'
+    +'<p style="margin:10px 0 0">'+(done?'「結果を保存して終了」は、結果を SD カードに保存します（SD タブの「大会結果」で見られます）。':'「SD に残して終了」は、あとで大会タブから再開できます。')+'「保存しないで終了」は、SD カードの途中経過も消します。</p></div>';
   m.style.display='flex';
 }
 function tQuitClose(){var m=document.getElementById('tQuitModal');if(m)m.style.display='none';}
