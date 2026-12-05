@@ -105,10 +105,22 @@ function switchTab(tab){
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('pane-'+tab).classList.add('active');
   document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd'].indexOf(tab)].classList.add('active');
+  // Scrolled further down than the new tab reaches (a long SD list, then
+  // the race tab): iPhone Safari can leave the screen blank until the next
+  // flick. Move the page up to the new tab's end ourselves.
+  var maxY=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
+  if(window.scrollY>maxY)window.scrollTo(0,maxY);
   // Returning to a tab: repaint its live widgets immediately (the hot RSSI
   // path only touches the DOM of the currently-active tab).
   if(tab==='race')slots.forEach(p=>updateRaceCard(p));
   if(tab==='calib'&&typeof calibLoopsStart==='function')calibLoopsStart();
+  // The rest (fetches and settings loaders) waits until the new tab has
+  // been painted, so the tab switch itself shows at once. It is skipped
+  // when another tab was picked meanwhile.
+  var run=()=>{if(activeTab===tab)tabLoad(tab);};
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>setTimeout(run,0));else setTimeout(run,0);
+}
+function tabLoad(tab){
   // SD card polling on the timer: on for the settings and SD tabs. "Off"
   // is not sent again when it was off already (race <-> calibration): each
   // request takes the timer's time. "On" is always sent: another admin's
