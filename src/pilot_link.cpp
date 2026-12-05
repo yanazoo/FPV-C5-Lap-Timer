@@ -141,16 +141,21 @@ static bool raceBusy() {
 // the pilot's VTX frequency. Not during a race or with laps not cleared (the
 // channel measured would change under the race): kept until after Clear.
 // Not for a UID two pilots share, nor outside the C5's 5180-5917 MHz.
+// A frequency another pilot on a channel still uses is kept too, and taken
+// once that pilot has moved off it (both slots would count each other's
+// passes meanwhile). Changes that arrive together are checked together, so
+// two pilots swapping channels both move.
 static void applyRadioVtx() {
     if (!vtxAuto || !elrsLinkWatch() || raceBusy()) return;
-    struct New { uint8_t uid[6]; uint16_t mhz; } got[kRadios];
+    struct New { uint8_t uid[6]; uint16_t mhz; int who; bool done; } got[kRadios];
     int nGot = 0;
     portENTER_CRITICAL(&mux);
     for (Radio& r : radios)
         if (r.used && r.vtxNew) {
-            r.vtxNew = false;
             memcpy(got[nGot].uid, r.uid, 6);
-            got[nGot++].mhz = r.vtx;
+            got[nGot].mhz = r.vtx;
+            got[nGot].who = -1;
+            got[nGot++].done = true;
         }
     portEXIT_CRITICAL(&mux);
     if (!nGot) return;
@@ -160,6 +165,9 @@ static void applyRadioVtx() {
         uint8_t uids[MAX_REGISTERED][6], rd[6];
         bool rdOn;
         int n = rosterUids(uids, rd, rdOn);
+        // Where each pilot is going: the frequency just received, else theirs.
+        uint16_t want[MAX_REGISTERED];
+        for (int i = 0; i < MAX_REGISTERED; i++) want[i] = rosterValid(i) ? roster[i].freqMhz : 0;
         for (int k = 0; k < nGot; k++) {
             uint16_t mhz = got[k].mhz;
             if (mhz < 5180 || mhz > 5917) continue;
@@ -167,15 +175,20 @@ static void applyRadioVtx() {
             for (int i = 0; i < n; i++)
                 if (memcmp(uids[i], got[k].uid, 6) == 0) who = i, count++;
             if (count != 1 || roster[who].freqMhz == mhz) continue;
-            // Another pilot on a channel uses that frequency: both slots
-            // would count each other's passes. Left to the tap (▶ 合わせる).
+            got[k].who = who;
+            want[who] = mhz;
+        }
+        for (int k = 0; k < nGot; k++) {
+            int who = got[k].who;
+            if (who < 0) continue;
+            uint16_t mhz = got[k].mhz;
             bool clash = false;
             for (int s = 0; s < MAX_ACTIVE; s++) {
                 int a = activePilots[s];
-                if (rosterValid(a) && a != who && roster[a].freqMhz == mhz) clash = true;
+                if (rosterValid(a) && a != who && want[a] == mhz) clash = true;
             }
             if (clash) {
-                Serial.printf("[Link] pilot %d VTX %u MHz: another pilot on a channel uses it\n", who, mhz);
+                got[k].done = false;   // kept: tried again every loop
                 continue;
             }
             Serial.printf("[Link] pilot %d VTX %u -> %u MHz (from the radio)\n", who, roster[who].freqMhz, mhz);
@@ -184,6 +197,15 @@ static void applyRadioVtx() {
             changed[nChanged++] = who;
         }
     }
+    // Taken (or not to be taken): no longer new, unless a newer setting
+    // arrived meanwhile.
+    portENTER_CRITICAL(&mux);
+    for (int k = 0; k < nGot; k++) {
+        if (!got[k].done) continue;
+        int i = findRadio(got[k].uid);
+        if (i >= 0 && radios[i].vtx == got[k].mhz) radios[i].vtxNew = false;
+    }
+    portEXIT_CRITICAL(&mux);
     if (!nChanged) return;
     applyGateConfig();
     wsActiveUpdate();
