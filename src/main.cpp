@@ -67,5 +67,6 @@ void loop() {
     sysLoop(millis());
     raceLoop();
     notifyLoop(millis());
+    tourSdLoop(millis());
     delay(2);
 }

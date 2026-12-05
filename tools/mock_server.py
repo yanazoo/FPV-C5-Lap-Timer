@@ -785,6 +785,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({"ok": False, "reason": "size"}, 413)
             TOUR.clear()
             TOUR.update(d or {})
+            if TOUR:   # the timer copies it to the card a moment later (tourSdLoop)
+                SD_FILES["tour_progress.json"] = (raw, int(time.time()))
             broadcast({"type": "tour_changed"})
             return self.reply({"ok": True})
         if p == "/api/notify":

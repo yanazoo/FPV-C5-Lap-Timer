@@ -419,12 +419,38 @@ function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'�
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
 function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
-  if(!tour){el.innerHTML=(isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed)tDraftShow();return;}
+  if(!tour){el.innerHTML=(isAuthed?'<div id="tResume"></div>'+tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed){tDraftShow();tResumeCheck();}return;}
   // viewers: this tournament's rules, open; the organiser's guide is for the organiser
   var done=tour.stage==='done';
   tIdleDrawn=tRaceIdle();
   el.innerHTML=(done?tFinalHtml()+tReviewCard():tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
   renderTourPastRound(true);
+}
+// ── Taking a tournament up again from the SD card ───────────────────────
+// The timer copies the tournament to the card (/tour_progress.json) after
+// each save. With none on the timer (its files written again, or the
+// tournament ended), the organiser can carry on from that copy.
+var T_SD_COPY='/tour_progress.json',tResumeData=null;
+async function tResumeCheck(){
+  var d=null;
+  try{var r=await fetch('/api/sd/file?path='+encodeURIComponent(T_SD_COPY),{cache:'no-store'});if(r.ok)d=await r.json();}catch(e){d=null;}
+  var el=document.getElementById('tResume');if(!el||tour)return;
+  tResumeData=d&&d.v&&Array.isArray(d.rounds)&&d.rounds.length?d:null;
+  if(!tResumeData){el.innerHTML='';return;}
+  var t=tResumeData,ri=t.rounds.length-1,r=t.rounds[ri],n=r.heats.filter(h=>h.res).length;
+  var where=t.stage==='done'?'終了（最終順位まで）':tRoundLabel(r)+'・ヒート '+n+' / '+r.heats.length+' 終了';
+  el.innerHTML='<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>💾 SD カードに保存された大会</b></div>'
+    +'<div style="margin-bottom:4px"><b>'+esc(t.name||'大会')+'</b>（'+(t.pilots||[]).length+' 人）</div>'
+    +'<div class="tr-step" style="margin-bottom:8px">'+esc(where)+'。ここから続けられます（レース画面に設定中だったヒートは、飛び直しになります）。</div>'
+    +'<div style="display:flex;justify-content:flex-end"><button class="btn-success" onclick="tResume()">▶ この大会を再開</button></div></div>';
+}
+async function tResume(){
+  var t=tResumeData;if(!t||tour||!isAuthed)return;
+  if(raceRunning){toast('⚠️ レース中は再開できません');return;}
+  if(!confirm('「'+(t.name||'大会')+'」を SD カードから再開します。よろしいですか？'))return;
+  tour=JSON.parse(JSON.stringify(t));tour.cur=null;
+  if(!await saveTour('✓ 「'+tour.name+'」を SD カードから再開しました')){tour=null;renderTour();return;}
+  tResumeData=null;renderTour();renderTourBanner();
 }
 function tReviewCard(){return '<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">ラウンドを選び、行をタップでラップ</span></div><div id="tpLive"></div></div>';}
 // Changing the tournament's name and its date (a tournament made the day
@@ -548,6 +574,7 @@ function tProgressHtml(){
   if(r.heats.some((x,hi)=>tCanAbs(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは入れ替えられません）。飛べない人は「欠場」（ライフ −1。もう一度押すと戻せます）。レース画面に設定中のヒートも、スタート前（やり直すときは「クリア」のあと）なら「欠場」を付け外しできます。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像（組み合わせ・結果）</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button>':'')+'</div>';
+  if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カード（tour_progress.json）にも写します。タイマーから消えても、大会タブから再開できます</div>';
   h+='</div>';
   if(tour.stage==='main'){
     h+='<div class="card"><div class="res-head" style="flex-wrap:wrap"><b>❤ 残りライフ</b><span class="res-muted" style="white-space:normal">負けるたびに 1 減り、0 で敗退</span></div>'
