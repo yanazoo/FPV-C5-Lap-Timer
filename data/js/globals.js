@@ -105,6 +105,11 @@ function switchTab(tab){
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('pane-'+tab).classList.add('active');
   document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd'].indexOf(tab)].classList.add('active');
+  // Scrolled further down than the new tab reaches (a long SD list, then
+  // the race tab): iPhone Safari can leave the screen blank until the next
+  // flick. Move the page up to the new tab's end ourselves.
+  var maxY=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
+  if(window.scrollY>maxY)window.scrollTo(0,maxY);
   // Returning to a tab: repaint its live widgets immediately (the hot RSSI
   // path only touches the DOM of the currently-active tab).
   if(tab==='race')slots.forEach(p=>updateRaceCard(p));
