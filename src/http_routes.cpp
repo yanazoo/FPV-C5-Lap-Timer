@@ -439,11 +439,22 @@ AsyncWebServerRequest* tourUploader = nullptr;   // the save being written (one 
 File tourTmp;
 // A copy of the tournament on the SD card, made after each save (tourSdLoop):
 // if the timer's own copy is lost (the web UI written again, the timer's
-// files erased), the tournament can be taken up again from the card. Kept
-// when the tournament is ended (it can be taken up again too).
+// files erased), the tournament can be taken up again from the card. One
+// file per tournament (?sd=tourp_<number>: the page names it after the
+// tournament), so several are kept; /tour_progress.json for a page that
+// names none. Kept when the tournament is ended (it can be taken up again).
 const char* const kTourSdFile = "/tour_progress.json";
 const char* const kTourSdTmp  = "/tour_progress.tmp";
 volatile uint32_t tourSdDueAt = 0;   // when the last save came in (0: copied)
+char         tourSdName[40] = "/tour_progress.json";   // where it goes (under tourSdMux)
+portMUX_TYPE tourSdMux = portMUX_INITIALIZER_UNLOCKED;
+// ?sd=: "tourp_" and 1-16 digits.
+bool tourSdNameOk(const String& n) {
+    if (!n.startsWith("tourp_") || n.length() < 7 || n.length() > 22) return false;
+    for (size_t i = 6; i < n.length(); i++)
+        if (!isdigit((unsigned char)n[i])) return false;
+    return true;
+}
 const char* const kQrUploadTmp = "/qr_upload_tmp.png";   // until the last piece is in
 struct QrUpload {
     size_t total, got;
@@ -480,6 +491,10 @@ void tourSdLoop(uint32_t now) {
         if (raceCore.running() || raceCore.paused()) return;
     }
     tourSdDueAt = 0;
+    char dest[sizeof tourSdName];
+    portENTER_CRITICAL(&tourSdMux);
+    memcpy(dest, tourSdName, sizeof dest);
+    portEXIT_CRITICAL(&tourSdMux);
     File f = LittleFS.open(kTourFile, "r");
     if (!f) return;
     size_t off = 0;
@@ -491,7 +506,7 @@ void tourSdLoop(uint32_t now) {
         off += n;
     }
     f.close();
-    if (good && off) good = sdReplaceFile(kTourSdTmp, kTourSdFile);
+    if (good && off) good = sdReplaceFile(kTourSdTmp, dest);
     else if (off) sdDeleteFile(kTourSdTmp);
     if (!good) Serial.println("[Tour] not copied to the SD card");
 }
@@ -1226,7 +1241,14 @@ void registerHttpRoutes() {
                 if (!done && LittleFS.exists(kTourFile)) done = LittleFS.remove(kTourFile) && LittleFS.rename(kTourTmp, kTourFile);
             }
             if (!done) { req->send(500, "application/json", R"({"ok":false,"reason":"fs"})"); return; }
-            if (u->total > 2) tourSdDueAt = millis() | 1;
+            if (u->total > 2) {
+                String n = req->hasParam("sd") ? req->getParam("sd")->value() : "";
+                String path = tourSdNameOk(n) ? "/" + n + ".json" : String(kTourSdFile);
+                portENTER_CRITICAL(&tourSdMux);
+                strlcpy(tourSdName, path.c_str(), sizeof tourSdName);
+                portEXIT_CRITICAL(&tourSdMux);
+                tourSdDueAt = millis() | 1;
+            }
             ok(req);
             wsText(R"({"type":"tour_changed"})");
         },

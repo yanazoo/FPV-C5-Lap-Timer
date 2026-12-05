@@ -24,7 +24,9 @@ async function loadTour(){
 }
 async function saveTour(msg){
   try{
-    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
+    // ?sd=: the timer's copy on the SD card, one file per tournament
+    var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
+    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||'')+sd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
     if(r.status===403){toast('🔒 ログインし直してください');return false;}
     if(!r.ok){toast('⚠️ 大会の保存エラー');return false;}
     if(msg)toast(msg);
@@ -427,30 +429,52 @@ function renderTour(){
   renderTourPastRound(true);
 }
 // ── Taking a tournament up again from the SD card ───────────────────────
-// The timer copies the tournament to the card (/tour_progress.json) after
-// each save. With none on the timer (its files written again, or the
-// tournament ended), the organiser can carry on from that copy.
-var T_SD_COPY='/tour_progress.json',tResumeData=null;
+// The timer copies the tournament to the card after each save, one file per
+// tournament (tourp_<made>.json; tour_progress.json from an older page).
+// With none on the timer (its files written again, or the tournament
+// ended), the organiser picks one and carries on from it.
+var T_SD_COPY=/^(tourp_\d+|tour_progress)\.json$/,tResumeList=[],T_RESUME_MAX=10;
 async function tResumeCheck(){
-  var d=null;
-  try{var r=await fetch('/api/sd/file?path='+encodeURIComponent(T_SD_COPY),{cache:'no-store'});if(r.ok)d=await r.json();}catch(e){d=null;}
+  var sdl=[];
+  try{var r=await fetch('/api/sd/files',{cache:'no-store'});if(r.ok)sdl=await r.json();}catch(e){sdl=[];}
+  sdl=(Array.isArray(sdl)?sdl:[]).filter(f=>T_SD_COPY.test(f.name))
+    .sort((a,b)=>(b.t||0)-(a.t||0)||(a.name<b.name?1:-1)).slice(0,T_RESUME_MAX);
+  var list=[];
+  for(var f of sdl){
+    try{var r=await fetch('/api/sd/file?path='+encodeURIComponent('/'+f.name),{cache:'no-store'});if(!r.ok)continue;
+      var d=await r.json();if(d&&d.v&&Array.isArray(d.rounds)&&d.rounds.length)list.push({file:f.name,t:d});}catch(e){}
+  }
+  // newest tournament first (by when it was made)
+  list.sort((a,b)=>(b.t.created||0)-(a.t.created||0));
   var el=document.getElementById('tResume');if(!el||tour)return;
-  tResumeData=d&&d.v&&Array.isArray(d.rounds)&&d.rounds.length?d:null;
-  if(!tResumeData){el.innerHTML='';return;}
-  var t=tResumeData,ri=t.rounds.length-1,r=t.rounds[ri],n=r.heats.filter(h=>h.res).length;
-  var where=t.stage==='done'?'終了（最終順位まで）':tRoundLabel(r)+'・ヒート '+n+' / '+r.heats.length+' 終了';
-  el.innerHTML='<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>💾 SD カードに保存された大会</b></div>'
-    +'<div style="margin-bottom:4px"><b>'+esc(t.name||'大会')+'</b>（'+(t.pilots||[]).length+' 人）</div>'
-    +'<div class="tr-step" style="margin-bottom:8px">'+esc(where)+'。ここから続けられます（レース画面に設定中だったヒートは、飛び直しになります）。</div>'
-    +'<div style="display:flex;justify-content:flex-end"><button class="btn-success" onclick="tResume()">▶ この大会を再開</button></div></div>';
+  tResumeList=list;
+  if(!list.length){el.innerHTML='';return;}
+  var h='<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>💾 SD カードに保存された大会</b><span class="res-muted" style="white-space:normal">選んで続きから再開</span></div>';
+  list.forEach(function(x,i){
+    var t=x.t,ri=t.rounds.length-1,r=t.rounds[ri],n=r.heats.filter(h=>h.res).length;
+    var where=t.stage==='done'?'終了（最終順位まで）':tRoundLabel(r)+'・ヒート '+n+' / '+r.heats.length+' 終了';
+    h+='<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:'+(i?'1px solid var(--bd)':'0')+'">'
+      +'<div style="flex:1;min-width:0"><div><b>'+esc(t.name||'大会')+'</b>（'+(t.pilots||[]).length+' 人）</div><div class="tr-step">'+esc(where)+'</div></div>'
+      +'<button class="btn-success" style="font-size:12px;padding:4px 10px" onclick="tResume('+i+')">▶ 再開</button>'
+      +'<button class="btn-secondary" style="font-size:12px;padding:4px 8px" title="SD カードから消します" onclick="tResumeDel('+i+')">🗑</button></div>';
+  });
+  h+='<div class="tr-step" style="margin-top:6px">レース画面に設定中だったヒートは、飛び直しになります。</div></div>';
+  el.innerHTML=h;
 }
-async function tResume(){
-  var t=tResumeData;if(!t||tour||!isAuthed)return;
+async function tResume(i){
+  var x=tResumeList[i];if(!x||tour||!isAuthed)return;
   if(raceRunning){toast('⚠️ レース中は再開できません');return;}
-  if(!confirm('「'+(t.name||'大会')+'」を SD カードから再開します。よろしいですか？'))return;
-  tour=JSON.parse(JSON.stringify(t));tour.cur=null;
+  if(!confirm('「'+(x.t.name||'大会')+'」を SD カードから再開します。よろしいですか？'))return;
+  tour=JSON.parse(JSON.stringify(x.t));tour.cur=null;
   if(!await saveTour('✓ 「'+tour.name+'」を SD カードから再開しました')){tour=null;renderTour();return;}
-  tResumeData=null;renderTour();renderTourBanner();
+  tResumeList=[];renderTour();renderTourBanner();
+}
+async function tResumeDel(i){
+  var x=tResumeList[i];if(!x||!isAuthed)return;
+  if(!confirm('「'+(x.t.name||'大会')+'」の途中経過を SD カードから消します。よろしいですか？'))return;
+  try{var r=await fetch('/api/sd/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/'+x.file})});
+    var d=r.ok?await r.json():{};toast(d.ok?'🗑 消しました':'⚠️ 消せませんでした');}catch(e){toast('⚠️ 接続エラー');}
+  tResumeCheck();
 }
 function tReviewCard(){return '<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">ラウンドを選び、行をタップでラップ</span></div><div id="tpLive"></div></div>';}
 // Changing the tournament's name and its date (a tournament made the day
@@ -574,7 +598,7 @@ function tProgressHtml(){
   if(r.heats.some((x,hi)=>tCanAbs(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは入れ替えられません）。飛べない人は「欠場」（ライフ −1。もう一度押すと戻せます）。レース画面に設定中のヒートも、スタート前（やり直すときは「クリア」のあと）なら「欠場」を付け外しできます。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像（組み合わせ・結果）</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button>':'')+'</div>';
-  if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カード（tour_progress.json）にも写します。タイマーから消えても、大会タブから再開できます</div>';
+  if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カードにも写します（大会ごとに別のファイル）。タイマーから消えても、大会タブから選んで再開できます</div>';
   h+='</div>';
   if(tour.stage==='main'){
     h+='<div class="card"><div class="res-head" style="flex-wrap:wrap"><b>❤ 残りライフ</b><span class="res-muted" style="white-space:normal">負けるたびに 1 減り、0 で敗退</span></div>'

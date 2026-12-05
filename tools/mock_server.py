@@ -786,7 +786,9 @@ class Handler(SimpleHTTPRequestHandler):
             TOUR.clear()
             TOUR.update(d or {})
             if TOUR:   # the timer copies it to the card a moment later (tourSdLoop)
-                SD_FILES["tour_progress.json"] = (raw, int(time.time()))
+                sd = q.get("sd", [""])[0]
+                name = sd + ".json" if re.fullmatch(r"tourp_\d{1,16}", sd) else "tour_progress.json"
+                SD_FILES[name] = (raw, int(time.time()))
             broadcast({"type": "tour_changed"})
             return self.reply({"ok": True})
         if p == "/api/notify":
