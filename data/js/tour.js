@@ -423,9 +423,10 @@ function renderTour(){
   // viewers: this tournament's rules, open; the organiser's guide is for the organiser
   var done=tour.stage==='done';
   tIdleDrawn=tRaceIdle();
-  el.innerHTML=(done?tFinalHtml()+'<div class="card"><div class="res-head" style="margin:0 0 6px"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">行をタップでラップ</span></div><div id="tpLive"></div></div>':tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
-  if(done)renderTourPastRound(true);
+  el.innerHTML=(done?tFinalHtml()+tReviewCard():tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
+  renderTourPastRound(true);
 }
+function tReviewCard(){return '<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">ラウンドを選び、行をタップでラップ</span></div><div id="tpLive"></div></div>';}
 function tSteps(){
   var h='<div class="tr-steps">';
   tour.rounds.forEach((r,i)=>{var now=i===tour.rounds.length-1&&tour.stage!=='done';h+='<span class="'+(now?'now':'done')+'">'+tRoundName(r)+'</span>';});
@@ -535,9 +536,10 @@ function tProgressHtml(){
       +tour.seed.map((id,i)=>'<tr'+(tour.lives[id]?'':' style="opacity:.45"')+'><td class="l">'+(i+1)+'</td><td class="l">'+tDot(id)+esc(tName(id))+tHc(id)+'</td><td>'+(tour.lives[id]?tLife(tour.lives[id],tour.cfg.lives):'<span class="tr-out">敗退</span>')+'</td><td>'+tour.wins[id]+'</td><td>'+tour.losses[id]+'</td></tr>').join('')
       +'</table></div></div>';
   }
-  var past=tour.rounds.slice(0,ri);
-  if(past.length)h+='<div class="card"><details><summary class="res-head" style="cursor:pointer"><b>これまでの結果</b><span class="res-muted">'+past.length+' ラウンド</span></summary>'
-    +past.map((pr,pi)=>'<div class="tr-step" style="margin:10px 0 4px">'+tRoundName(pr)+'</div>'+pr.heats.map((x,hi)=>tHeatHtml(pi,hi,false)).join('')).join('')+'</details></div>';
+  // The heats flown so far, by round (the same view as under the final
+  // standings): drawn on its own (renderTourPastRound), so opening a round
+  // or a pilot's laps stays open when the page is drawn again.
+  if(tour.rounds.some(x=>x.heats.some(y=>y.res)))h+=tReviewCard();
   return h;
 }
 function tFinalHtml(){
@@ -823,11 +825,13 @@ function tPastRoundName(n){return n.replace(/^R(\d+)$/,'ラウンド $1');}
 function tPastMark(m){if(m==='欠場')return '<span class="tr-out">欠場</span>';return m==='勝ち上がり'||m==='不戦勝'?'<span class="tr-adv">'+(m==='不戦勝'?'不戦勝':'✓')+'</span>':m==='ライフ-1'?'<span class="tr-out">−1</span>':'';}
 function renderTourPastRound(live){
   var el=document.getElementById(live?'tpLive':'tpRounds'),t=live?(tour&&tLivePast()):tourPast[tourPastSel];if(!el||!t||!t.rounds.length)return;
-  if(live&&!(tourLiveRound>=0&&tourLiveRound<t.rounds.length))tourLiveRound=t.rounds.length-1;
+  // At first (or out of range): the last round with a heat flown.
+  if(live&&!(tourLiveRound>=0&&tourLiveRound<t.rounds.length)){tourLiveRound=t.rounds.length-1;while(tourLiveRound>0&&!t.rounds[tourLiveRound].heats.some(Boolean))tourLiveRound--;}
   var cur=live?tourLiveRound:tourPastRound,opn=live?tourLiveOpen:tourPastOpen,vR=live?'tourLiveRound':'tourPastRound',vO=live?'tourLiveOpen':'tourPastOpen',re='renderTourPastRound('+(live?'true':'')+')';
   var rd=t.rounds[cur];
   var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===cur?'now':'done')+'" style="cursor:pointer" onclick="'+vR+'='+i+';'+re+'">'+esc(x.name)+'</span>').join('')+'</div>';
-  h+='<div class="tr-step" style="margin-bottom:6px">'+esc(tPastRoundName(rd.name))+'：'+rd.heats.filter(Boolean).length+' ヒート</div>';
+  var nf=rd.heats.filter(Boolean).length;
+  h+='<div class="tr-step" style="margin-bottom:6px">'+esc(tPastRoundName(rd.name))+'：'+(nf?nf+' ヒート'+(nf<rd.heats.length?'（'+rd.heats.length+' ヒート中）':''):'まだ飛んだヒートはありません')+'</div>';
   h+=rd.heats.map((hh,hi)=>{
     if(!hh)return '';
     return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'</div>'
