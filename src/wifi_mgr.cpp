@@ -1,6 +1,8 @@
 #include <WiFi.h>
+#include <esp_netif.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include "dhcpserver/dhcpserver.h"
 #include "wifi_mgr.h"
 #include "data_model.h"
 #include "race.h"
@@ -74,6 +76,51 @@ static bool     fellBack = false;
 static uint32_t staSinceMs = 0;      // start of the current wait for a link
 static volatile uint32_t linkEpoch = 0;   // netLinkEpoch()
 
+// The access point's DHCP server hands out 100 addresses (20.0.0.2 -
+// 20.0.0.101, ESP-IDF's own range), not the 11 the library sets. The
+// server (built into ESP-IDF) remembers only 8 devices: past that it
+// forgets the oldest lease every second, even of a device still on the
+// WiFi (the netpack, there all day, first). With 11 addresses the one
+// forgotten soon went to the next phone: two devices with one address,
+// the netpack's connection gone until its lease came round again (up to
+// an hour), or a phone that couldn't get on. The server hands addresses
+// out in turn, so with 100 a forgotten one isn't given out again for a
+// long time; its device gets a new address when it next renews (its
+// connections come back in a few seconds).
+//
+// A netpack can have a fixed address (its own setting), which the timer is
+// then given as the netpack address. The 11 addresses left everything from
+// .13 up free for one; the 100 would reach it (a phone given the
+// netpack's address). That address is kept out: the range starts after it
+// (still 100 addresses). Read when the access point starts: changing the
+// netpack address later takes a restart (restarting the server here would
+// forget every lease).
+static void widenDhcpRange() {
+    esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (!ap) return;
+    int first = AP_IP[3] + 1;
+    char host[sizeof elrsCfg.host];
+    {
+        Guard g;
+        snprintf(host, sizeof host, "%s", elrsCfg.host);
+    }
+    IPAddress np;
+    if (np.fromString(host) && np.type() == IPv4 && np[0] == AP_IP[0] && np[1] == AP_IP[1] && np[2] == AP_IP[2] &&
+        np[3] >= first && np[3] < first + DHCPS_MAX_LEASE) {
+        first = np[3] + 1;
+        Serial.printf("[WiFi] DHCP: the netpack's fixed address %s kept out of the range\n", np.toString().c_str());
+    }
+    dhcps_lease_t lease = {};
+    lease.enable = true;
+    lease.start_ip.addr = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], first);
+    lease.end_ip.addr   = (uint32_t)IPAddress(AP_IP[0], AP_IP[1], AP_IP[2], first + DHCPS_MAX_LEASE - 1);
+    esp_netif_dhcps_stop(ap);
+    esp_err_t set = esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_REQUESTED_IP_ADDRESS, &lease, sizeof lease);
+    esp_err_t start = esp_netif_dhcps_start(ap);
+    if (set != ESP_OK || start != ESP_OK)
+        Serial.printf("[WiFi] DHCP range not widened (0x%x, 0x%x)\n", (unsigned)set, (unsigned)start);
+}
+
 static void startAp() {
     if (staMode) {
         // Leave client mode without turning the radio off: WiFi.disconnect(true)
@@ -97,6 +144,7 @@ static void startAp() {
     }
     ok = up && ok;
     if (!ok) Serial.println("[WiFi] AP start failed");
+    else widenDhcpRange();
     // 20 MHz wide, said outright: 40 MHz would also cover the neighbouring
     // channels (and, from 6 up, reach towards ESP-NOW's 1 less than it
     // looks), for no gain with a handful of phones.

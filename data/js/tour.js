@@ -24,7 +24,9 @@ async function loadTour(){
 }
 async function saveTour(msg){
   try{
-    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
+    // ?sd=: the timer's copy on the SD card, one file per tournament
+    var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
+    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||'')+sd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
     if(r.status===403){toast('🔒 ログインし直してください');return false;}
     if(!r.ok){toast('⚠️ 大会の保存エラー');return false;}
     if(msg)toast(msg);
@@ -233,9 +235,10 @@ function tRecord(ri,hi,rows){
   tAdvance();
 }
 
-// 欠場 (can't fly this heat): marked on a heat not flown; such a pilot is
-// placed last and loses a life. When the pilots left are no more than the
-// heat's winners, they win without a race (不戦勝).
+// 欠場 (can't fly this heat): marked on a heat not flown (the one on the
+// race tab too, until its race starts: tCanAbs); such a pilot is placed last
+// and loses a life. When the pilots left are no more than the heat's
+// winners, they win without a race (不戦勝).
 function tAbs(h,id){return !!(h.abs&&h.abs.indexOf(id)>=0);}
 function tAbsLast(h,rows){return rows.filter(x=>!tAbs(h,x.id)).concat(rows.filter(x=>tAbs(h,x.id)));}
 function tHere(h){return h.pilots.filter(id=>!tAbs(h,id));}
@@ -247,13 +250,27 @@ function tCanSettle(r,h){
 }
 async function tAbsToggle(ev,ri,hi,id){
   ev.stopPropagation();
-  if(!tCanEdit(ri,hi))return;
-  var h=tour.rounds[ri].heats[hi];h.abs=h.abs||[];
-  var k=h.abs.indexOf(id);if(k>=0)h.abs.splice(k,1);else h.abs.push(id);
-  await saveTour();renderTour();
+  if(!tCanAbs(ri,hi)){
+    if(tIsCur(ri,hi))toast(T_RACE_ON,5000);
+    renderTour();return;
+  }
+  var h=tour.rounds[ri].heats[hi],old=(h.abs||[]).slice(),back=old.indexOf(id)>=0,cur=tIsCur(ri,hi);
+  h.abs=back?old.filter(x=>x!==id):old.concat([id]);
+  // The heat on the race tab: its pilots there follow (back on, or off).
+  if(cur){
+    var ns=tHeatSlots(h);
+    if(!ns||!await postSlots(ns)){h.abs=old;renderTour();return;}
+  }
+  if(!await saveTour(cur?'✓ '+tName(id)+(back?' をレース画面に戻しました':' を欠場にしました（レース画面から外しました）'):'')){
+    // not saved (said): as it was, the race tab too
+    h.abs=old;
+    if(cur){var os=tHeatSlots(h);if(os)await postSlots(os);}
+  }
+  renderTour();if(cur)renderTourBanner();
 }
 async function tSettle(ri,hi){
   var r=tour.rounds[ri],h=r.heats[hi];if(!isAuthed||!tCanSettle(r,h))return;
+  if(tIsCur(ri,hi)&&!tRaceIdle()){toast(T_RACE_ON,5000);renderTour();return;}
   var here=tHere(h);
   if(!confirm((here.length?here.map(tName).join('、')+' を不戦勝に、':'')+h.abs.map(tName).join('、')+' を欠場にします。'))return;
   tour.undo=tSnap();
@@ -282,13 +299,19 @@ function tEstimate(cfg,n){
 }
 
 // ── Running a heat ───────────────────────────────────────────────────────
+// The race tab's slots for heat h: its pilots, 欠場 left out (null, said:
+// one isn't in the pilot list).
+function tHeatSlots(h){
+  var ns=[],miss=[];for(var s=0;s<N;s++)ns.push(-1);
+  tHere(h).forEach((id,i)=>{var r=tRoster(id);if(r<0)miss.push(tName(id));else ns[i]=r;});
+  if(miss.length){toast('⚠️ パイロット情報にいません：'+miss.join('、'),5000);return null;}
+  return ns;
+}
 async function tourLoadHeat(ri,hi){
   if(!isAuthed)return;
   if(raceRunning||slots.some(p=>p.lapCount>0)){toast('⚠️ レース中・ラップが残っている間は変えられません（クリアしてから）',4000);return;}
-  var h=tour.rounds[ri].heats[hi],ns=[];for(var s=0;s<N;s++)ns.push(-1);
-  var miss=[];
-  tHere(h).forEach((id,i)=>{var r=tRoster(id);if(r<0)miss.push(tName(id));else ns[i]=r;});
-  if(miss.length){toast('⚠️ パイロット情報にいません：'+miss.join('、'),5000);return;}
+  var h=tour.rounds[ri].heats[hi],ns=tHeatSlots(h);
+  if(!ns)return;
   var race=TOUR_RACES.find(x=>x.k===tour.cfg.race)||TOUR_RACES[0];
   var set=race.sec?{rankMode:2,timeLimitSec:race.sec,totalLaps:0}:{rankMode:0,totalLaps:race.laps};
   set.assignMode=0;   // the heat's pilots stay on their channels
@@ -359,13 +382,36 @@ async function tourUndo(){
   tour=tUnsnap();
   await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
 }
-async function tourQuit(){
+// Ending the tournament: the organiser picks how, in a pop-up: keep it on
+// the SD card (to take up again; a finished one's results saved too), or end
+// without saving (its copy on the card goes).
+function tourQuit(){
+  if(!tour||!isAuthed)return;
+  var done=tour.stage==='done',m=document.getElementById('tQuitModal');
+  if(!m){m=document.createElement('div');m.id='tQuitModal';m.className='modal-overlay';m.onclick=e=>{if(e.target===m)tQuitClose();};document.body.appendChild(m);}
+  var bt=(f,t)=>'<button class="btn-secondary" style="width:100%;padding:9px 0" onclick="'+f+'">'+t+'</button>';
+  m.innerHTML='<div class="modal-box"><h3>大会を終了</h3><p>どうしますか？</p>'
+    +'<div style="display:flex;flex-direction:column;gap:8px">'
+    +bt('tourEnd(true)',done?'結果を保存して終了':'SD に残して終了')
+    +bt('tourEnd(false)','保存しないで終了')
+    +bt('tQuitClose()','キャンセル')+'</div>'
+    +'<p style="margin:10px 0 0">'+(done?'「結果を保存して終了」は、結果を SD カードに保存します（SD タブの「大会結果」で見られます）。':'「SD に残して終了」は、あとで大会タブから再開できます。')+'「保存しないで終了」は、SD カードの途中経過も消します。</p></div>';
+  m.style.display='flex';
+}
+function tQuitClose(){var m=document.getElementById('tQuitModal');if(m)m.style.display='none';}
+async function tourEnd(keep){
+  tQuitClose();
+  if(!tour||!isAuthed)return;
+  var t=tour,copy=t.created?'/tourp_'+Math.floor(t.created)+'.json':'';
+  if(keep&&t.stage==='done'&&!await tourSaveSd())return;
+  tour=null;
+  if(!await saveTour(keep?'大会を終了しました（SD カードに残しています）':'大会を終了しました（保存していません）')){tour=t;renderTour();return;}
   tourLiveRound=-1;tourLiveOpen={};
-  if(!confirm('大会を終了して、記録を消します（SD に保存した CSV は残ります）。よろしいですか？'))return;
-  tour=null;await saveTour('大会を終了しました');renderTour();renderTourBanner();
+  if(!keep&&copy){try{await fetch('/api/sd/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:copy})});}catch(e){}}
+  renderTour();renderTourBanner();
 }
 async function tourSaveSd(){
-  if(!tour||!tour.final)return;
+  if(!tour||!tour.final)return false;
   var d=new Date(),st=d.getFullYear()+pad(d.getMonth()+1,2)+pad(d.getDate(),2)+'_'+pad(d.getHours(),2)+pad(d.getMinutes(),2);
   var q=s=>'"'+String(s).replace(/"/g,'""')+'"';
   var hn=tHcList();
@@ -382,7 +428,8 @@ async function tourSaveSd(){
     if(r.ok&&typeof sdFileList!=='undefined'&&sdFileList&&!sdFileList.some(f=>f.name==='tour_'+st+'.csv')){
       sdFileList.push({name:'tour_'+st+'.csv',size:csv.length});delete tourPast['tour_'+st+'.csv'];renderTourFiles();
     }
-  }catch(e){toast('⚠️ 接続エラー');}
+    return r.ok;
+  }catch(e){toast('⚠️ 接続エラー');return false;}
 }
 
 // What a result meant: 勝ち上がり / ライフ-1 / 不戦勝 / 欠場 / 決勝 / 予選 (as in the CSV).
@@ -398,11 +445,80 @@ function tRoundName(r){return r.kind==='qual'?'予選 '+r.no:r.kind==='final'?'�
 function tHeatName(ri,hi){var r=tour.rounds[ri];return r.kind==='final'?'決勝':(r.kind==='qual'?'予選 '+r.no:'ラウンド '+r.no)+'・ヒート '+(hi+1);}
 function renderTour(){
   var el=document.getElementById('tourBody');if(!el)return;
-  if(!tour){el.innerHTML=(isAuthed?tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed)tDraftShow();return;}
+  if(!tour){tQuitClose();el.innerHTML=(isAuthed?'<div id="tResume"></div>'+tCreateHtml():'<div class="card"><p class="res-muted">大会は開かれていません。</p></div>')+tGuideHtml();if(isAuthed){tDraftShow();tResumeCheck();}return;}
   // viewers: this tournament's rules, open; the organiser's guide is for the organiser
   var done=tour.stage==='done';
-  el.innerHTML=(done?tFinalHtml()+'<div class="card"><div class="res-head" style="margin:0 0 6px"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">行をタップでラップ</span></div><div id="tpLive"></div></div>':tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
-  if(done)renderTourPastRound(true);
+  tIdleDrawn=tRaceIdle();
+  el.innerHTML=(done?tFinalHtml()+tReviewCard():tProgressHtml())+tRulesHtml(!isAuthed)+(isAuthed?tGuideHtml():'');
+  renderTourPastRound(true);
+}
+// ── Taking a tournament up again from the SD card ───────────────────────
+// The timer copies the tournament to the card after each save, one file per
+// tournament (tourp_<made>.json; tour_progress.json from an older page).
+// With none on the timer (its files written again, or the tournament
+// ended), the organiser picks one and carries on from it.
+var T_SD_COPY=/^(tourp_\d+|tour_progress)\.json$/,tResumeList=[],T_RESUME_MAX=10;
+async function tResumeCheck(){
+  var sdl=[];
+  try{var r=await fetch('/api/sd/files',{cache:'no-store'});if(r.ok)sdl=await r.json();}catch(e){sdl=[];}
+  sdl=(Array.isArray(sdl)?sdl:[]).filter(f=>T_SD_COPY.test(f.name))
+    .sort((a,b)=>(b.t||0)-(a.t||0)||(a.name<b.name?1:-1)).slice(0,T_RESUME_MAX);
+  var list=[];
+  for(var f of sdl){
+    try{var r=await fetch('/api/sd/file?path='+encodeURIComponent('/'+f.name),{cache:'no-store'});if(!r.ok)continue;
+      var d=await r.json();if(d&&d.v&&Array.isArray(d.rounds)&&d.rounds.length)list.push({file:f.name,t:d});}catch(e){}
+  }
+  // newest tournament first (by when it was made)
+  list.sort((a,b)=>(b.t.created||0)-(a.t.created||0));
+  var el=document.getElementById('tResume');if(!el||tour)return;
+  tResumeList=list;
+  if(!list.length){el.innerHTML='';return;}
+  var h='<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>💾 SD カードに保存された大会</b><span class="res-muted" style="white-space:normal">選んで続きから再開</span></div>';
+  list.forEach(function(x,i){
+    var t=x.t,ri=t.rounds.length-1,r=t.rounds[ri],n=r.heats.filter(h=>h.res).length;
+    var where=t.stage==='done'?'終了（最終順位まで）':tRoundLabel(r)+'・ヒート '+n+' / '+r.heats.length+' 終了';
+    h+='<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:'+(i?'1px solid var(--bd)':'0')+'">'
+      +'<div style="flex:1;min-width:0"><div><b>'+esc(t.name||'大会')+'</b>（'+(t.pilots||[]).length+' 人）</div><div class="tr-step">'+esc(where)+'</div></div>'
+      +'<button class="btn-success" style="font-size:12px;padding:4px 10px" onclick="tResume('+i+')">▶ 再開</button>'
+      +'<button class="btn-secondary" style="font-size:12px;padding:4px 8px" title="SD カードから消します" onclick="tResumeDel('+i+')">🗑</button></div>';
+  });
+  h+='<div class="tr-step" style="margin-top:6px">レース画面に設定中だったヒートは、飛び直しになります。</div></div>';
+  el.innerHTML=h;
+}
+async function tResume(i){
+  var x=tResumeList[i];if(!x||tour||!isAuthed)return;
+  if(raceRunning){toast('⚠️ レース中は再開できません');return;}
+  if(!confirm('「'+(x.t.name||'大会')+'」を SD カードから再開します。よろしいですか？'))return;
+  tour=JSON.parse(JSON.stringify(x.t));tour.cur=null;
+  if(!await saveTour('✓ 「'+tour.name+'」を SD カードから再開しました')){tour=null;renderTour();return;}
+  tResumeList=[];renderTour();renderTourBanner();
+}
+async function tResumeDel(i){
+  var x=tResumeList[i];if(!x||!isAuthed)return;
+  if(!confirm('「'+(x.t.name||'大会')+'」の途中経過を SD カードから消します。よろしいですか？'))return;
+  try{var r=await fetch('/api/sd/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/'+x.file})});
+    var d=r.ok?await r.json():{};toast(d.ok?'🗑 消しました':'⚠️ 消せませんでした');}catch(e){toast('⚠️ 接続エラー');}
+  tResumeCheck();
+}
+function tReviewCard(){return '<div class="card"><div class="res-head" style="margin:0 0 6px;flex-wrap:wrap"><b>ヒートの振り返り</b><span class="res-muted" style="white-space:normal">ラウンドを選び、行をタップでラップ</span></div><div id="tpLive"></div></div>';}
+// Changing the tournament's name and its date (a tournament made the day
+// before, or on a phone with the wrong date): the organiser's.
+var tNameEditing=false;
+function tNameBtn(){return isAuthed?'<button class="btn-secondary" style="font-size:12px;padding:2px 8px;margin-left:6px" title="大会名と日付を変えます" onclick="tNameEditing=!tNameEditing;renderTour()">✏</button>':'';}
+function tNameForm(){
+  if(!tNameEditing||!isAuthed)return '';
+  var n=tNameParts(tour.name);
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0 10px"><input type="text" id="tnName" maxlength="30" value="'+esc(n.base)+'" placeholder="大会" style="flex:1;min-width:120px;'+T_INP+'">'
+    +'<input type="date" id="tnDate" value="'+esc(tIsoDay(n.day||tour.day))+'" style="width:140px;'+T_INP+'">'
+    +'<button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tNameSave()">保存</button><button class="btn-secondary" style="font-size:12px;padding:5px 10px" onclick="tNameEditing=false;renderTour()">やめる</button></div>';
+}
+async function tNameSave(){
+  if(!tour||!isAuthed)return;
+  var base=(document.getElementById('tnName').value||'').trim()||'大会',day=tSlashDay(document.getElementById('tnDate').value);
+  var was={name:tour.name,day:tour.day};
+  tour.name=base+' '+day;tour.day=day;
+  if(!await saveTour('✓ 大会名を「'+tour.name+'」にしました')){tour.name=was.name;tour.day=was.day;return;}
+  tNameEditing=false;renderTour();renderTourBanner();
 }
 function tSteps(){
   var h='<div class="tr-steps">';
@@ -417,16 +533,16 @@ function tHeatHtml(ri,hi,isNext){
   var btn=!done&&isAuthed?'<button class="'+(isNext?'btn-success':'btn-secondary')+'" style="font-size:12px;padding:5px 10px" onclick="tourLoadHeat('+ri+','+hi+')">'+(cur?'レース画面へ':'▶ このヒートを開始')+'</button>':'';
   // calling pilots is the organiser's (logged in)
   if(!done&&isAuthed)btn='<button class="btn-secondary" style="font-size:12px;padding:5px 8px" title="このヒートのパイロットを読み上げて呼びます" onclick="tourCall('+ri+','+hi+')">📢 呼び出し</button>'+btn;
-  var adv=r.kind==='main'?tHeatAdv(h):0;
+  var adv=r.kind==='main'?tHeatAdv(h):0,ab=!done&&tCanAbs(ri,hi);
   var list=h.bye?h.pilots.map((id,i)=>{var sel=tCanEdit(ri,hi)&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i,ed=tCanEdit(ri,hi);return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc">'+tChan(tFreq(id))+'</span><span>'+tDot(id)+esc(tName(id))+tHc(id)+'</span><span class="tr-step">不戦勝（レースなし・ライフそのまま）</span><span><span class="tr-adv">✓</span></span></div>';}).join('')
     :done?h.res.map((x,i)=>{var lt=x.abs||x.bye?[]:x.lt||[],k=ri+'/'+hi+'/'+i,open=lt.length&&tHeatOpen[k];
       // a row with laps opens them on a tap (everyone can look)
       return '<div class="tr-p"'+(x.abs?' style="opacity:.55"':lt.length?' style="cursor:pointer" onclick="tHeatLaps(\''+k+'\')"':'')+'><span class="tr-ch">'+(x.abs?'欠場':x.bye?'—':(i+1)+' 位')+'</span><span>'+tDot(x.id)+esc(tName(x.id))+(lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span><span class="tr-step">'+(x.abs?'欠場':x.bye?'不戦勝（レースなし）':x.laps+' 周 '+(x.laps?fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''))+'</span><span>'+(r.kind==='main'?(i<adv&&!x.abs?'<span class="tr-adv">✓</span>':'<span class="tr-out">−1</span>'):'')+'</span></div>'
         +(open?'<div class="tr-step" style="padding:2px 0 6px 72px;line-height:1.7">'+lt.map((ms,j)=>(j+1)+' 周 '+fmt(ms)+(ms===x.best?' 🏁':'')).join('<br>')+'</div>':'');}).join('')
-    :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+(tAbs(h,id)?' absent':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+tLife(r.kind==='qual'?tStartLives(id):tour.lives[id],tour.cfg.lives)+'</span><span>'+(ed?'<button class="tr-abs'+(tAbs(h,id)?' on':'')+'" onclick="tAbsToggle(event,'+ri+','+hi+','+id+')">欠場</button>':tAbs(h,id)?'<span class="tr-out">欠場</span>':'')+'</span></div>';}).join('');
+    :h.pilots.map((id,i)=>{var p=tPil(id),f=tFreq(id),ed=tCanEdit(ri,hi),sel=ed&&tSwapSel&&tSwapSel.r===ri&&tSwapSel.h===hi&&tSwapSel.i===i;return '<div class="tr-p'+(ed?' ed':'')+(sel?' sel':'')+(tAbs(h,id)?' absent':'')+'"'+(ed?' onclick="tSwapTap('+ri+','+hi+','+i+')"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(p.name)+tHc(id)+'</span><span>'+tLife(r.kind==='qual'?tStartLives(id):tour.lives[id],tour.cfg.lives)+'</span><span>'+(ab?'<button class="tr-abs'+(tAbs(h,id)?' on':'')+'" onclick="tAbsToggle(event,'+ri+','+hi+','+id+')">欠場</button>':tAbs(h,id)?'<span class="tr-out">欠場</span>':'')+'</span></div>';}).join('');
   var dup=done?[]:tClash(h),fix=dup.length&&isAuthed&&!cur;
   return '<div class="tr-heat'+(isNext&&!done?' next':'')+'"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b>'+tag+(dup.length?'<span class="tr-tag warn"'+(fix?' style="cursor:pointer" onclick="tFixOpen('+ri+','+hi+')"':'')+'>⚠ 同じ周波数'+(fix?' ▶ 変える':'')+'</span>':'')+'<span style="flex:1"></span>'+btn+'</div>'+list+(fix&&tFixAt&&tFixAt.r===ri&&tFixAt.h===hi?tFixHtml(h,dup):'')
-    +(!done&&isAuthed&&!cur&&tCanSettle(r,h)?'<div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tSettle('+ri+','+hi+')">✓ 不戦勝で決める（レースなし）</button></div>':'')+'</div>';
+    +(!done&&isAuthed&&(!cur||ab)&&tCanSettle(r,h)?'<div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn-success" style="font-size:12px;padding:5px 10px" onclick="tSettle('+ri+','+hi+')">✓ 不戦勝で決める（レースなし）</button></div>':'')+'</div>';
 }
 var tHeatOpen={};
 function tHeatLaps(k){tHeatOpen[k]=!tHeatOpen[k];renderTour();}
@@ -468,6 +584,23 @@ function tCanEdit(ri,hi){
   if(!tour||!isAuthed||ri!==tour.rounds.length-1||tour.stage==='done')return false;
   var h=tour.rounds[ri].heats[hi];return (!h.res||h.bye)&&!(tour.cur&&tour.cur.r===ri&&tour.cur.h===hi);
 }
+function tIsCur(ri,hi){return !!(tour&&tour.cur&&tour.cur.r===ri&&tour.cur.h===hi);}
+// The race tab is free for the heat on it: nothing started since the last
+// Clear, and no start under way.
+function tRaceIdle(){return !raceRunning&&!raceStarted&&!waitH&&!countdownH&&performance.now()>=readyUntil&&!slots.some(p=>p.lapCount>0);}
+var T_RACE_ON='⚠️ レースが始まっているので変えられません（やり直すときは、レース画面の「クリア」で「このヒートをやり直す」を選んだあと）';
+// 欠場 can change where the pairing can (tCanEdit), and on the heat on the
+// race tab until its race starts, or once cleared to fly it again (marked by
+// mistake, or the pilot made it after all).
+function tCanAbs(ri,hi){
+  if(tCanEdit(ri,hi))return true;
+  if(!tIsCur(ri,hi)||!isAuthed||ri!==tour.rounds.length-1||tour.stage==='done')return false;
+  return !tour.rounds[ri].heats[hi].res&&tRaceIdle();
+}
+// The race's state the heats were drawn with (tCanAbs): drawn again when it
+// changes (setBtns: a race started, cleared).
+var tIdleDrawn=null;
+function tourRaceChanged(){if(isAuthed&&tour&&tour.cur&&tRaceIdle()!==tIdleDrawn)renderTour();}
 async function tSwapTap(ri,hi,i){
   if(!tCanEdit(ri,hi))return;
   var s=tSwapSel;
@@ -482,13 +615,14 @@ async function tSwapTap(ri,hi,i){
 }
 function tProgressHtml(){
   var ri=tour.rounds.length-1,r=tour.rounds[ri],next=r.heats.findIndex(h=>!h.res);
-  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'</b><span class="tr-step">'+tCfgText()+'</span></div>'+tSteps();
+  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'</b>'+tNameBtn()+'<span class="tr-step">'+tCfgText()+'</span></div>'+tNameForm()+tSteps();
   var alive=r.kind==='qual'?tour.pilots.length:tour.seed.filter(id=>tour.lives[id]>0).length;
   h+='<div class="tr-step" style="margin-bottom:8px">'+(r.kind==='qual'?'予選 '+r.no+' / '+tour.cfg.quals+'：全員が飛び、'+TOUR_RULES[tour.cfg.rule]+'で順位を決めます。'
     :r.kind==='final'?'決勝：残り '+alive+' 人。':'ラウンド '+r.no+'：残り '+alive+' 人。ライフが同じ人どうしで組んでいます。')+'</div>';
-  if(r.heats.some((x,hi)=>tCanEdit(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは変えられません）。飛べない人は「欠場」（ライフ −1）。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
+  if(r.heats.some((x,hi)=>tCanAbs(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは入れ替えられません）。飛べない人は「欠場」（ライフ −1。もう一度押すと戻せます）。レース画面に設定中のヒートも、スタート前（やり直すときは「クリア」のあと）なら「欠場」を付け外しできます。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像（組み合わせ・結果）</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button>':'')+'</div>';
+  if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カードにも写します（大会ごとに別のファイル）。タイマーから消えても、大会タブから選んで再開できます</div>';
   h+='</div>';
   if(tour.stage==='main'){
     h+='<div class="card"><div class="res-head" style="flex-wrap:wrap"><b>❤ 残りライフ</b><span class="res-muted" style="white-space:normal">負けるたびに 1 減り、0 で敗退</span></div>'
@@ -496,15 +630,16 @@ function tProgressHtml(){
       +tour.seed.map((id,i)=>'<tr'+(tour.lives[id]?'':' style="opacity:.45"')+'><td class="l">'+(i+1)+'</td><td class="l">'+tDot(id)+esc(tName(id))+tHc(id)+'</td><td>'+(tour.lives[id]?tLife(tour.lives[id],tour.cfg.lives):'<span class="tr-out">敗退</span>')+'</td><td>'+tour.wins[id]+'</td><td>'+tour.losses[id]+'</td></tr>').join('')
       +'</table></div></div>';
   }
-  var past=tour.rounds.slice(0,ri);
-  if(past.length)h+='<div class="card"><details><summary class="res-head" style="cursor:pointer"><b>これまでの結果</b><span class="res-muted">'+past.length+' ラウンド</span></summary>'
-    +past.map((pr,pi)=>'<div class="tr-step" style="margin:10px 0 4px">'+tRoundName(pr)+'</div>'+pr.heats.map((x,hi)=>tHeatHtml(pi,hi,false)).join('')).join('')+'</details></div>';
+  // The heats flown so far, by round (the same view as under the final
+  // standings): drawn on its own (renderTourPastRound), so opening a round
+  // or a pilot's laps stays open when the page is drawn again.
+  h+=tReviewCard();
   return h;
 }
 function tFinalHtml(){
-  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b><span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tSteps()
+  var h='<div class="card"><div class="tr-head"><b>🏆 '+esc(tour.name)+'　最終順位</b>'+tNameBtn()+'<span class="tr-step">'+tour.rounds.reduce((a,r)=>a+r.heats.length,0)+' ヒート</span></div>'+tNameForm()+tSteps()
     +tStandHtml(tour.final.map(id=>{var w=tWhy(id);return {name:tDot(id)+esc(tName(id))+tHc(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0,why:w.t,lt:w.lt,best:w.best,lives:tour.lives[id]||0,start:tStartLives(id)};}));
-  h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourSaveSd()">💾 SD に保存</button><button class="btn-secondary" onclick="tourQuit()">新しい大会</button>':'')+'</div>';
+  h+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">終了</button>':'')+'</div>';
   return h+'</div>';
 }
 
@@ -514,11 +649,17 @@ function tRow(l,c){return '<div class="config-row" style="gap:8px"><label style=
 // The name typed (default "大会") and the date, added on its own: "大会 2026/12/02"
 // (today, this browser's clock).
 function tToday(){var d=new Date();return d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2);}
+// The date as the date picker has it (2026-12-02) and as in the name (2026/12/02).
+function tIsoDay(day){return String(day||tToday()).replace(/\//g,'-');}
+function tSlashDay(iso){var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?m[1]+'/'+m[2]+'/'+m[3]:tToday();}
+// A tournament's name split into the name typed and its date.
+function tNameParts(name){var m=/^(.*?)\s*(\d{4}\/\d{2}\/\d{2})$/.exec(name||'');return m?{base:m[1],day:m[2]}:{base:name||'',day:''};}
+var T_INP='background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px';
 function tCreateHtml(){
   if(!tourDraft)tourDraft={name:'大会',pick:rosterData.map(r=>r.id),lives:2,hcap:0,hpick:[],hc:{},pair:'rand',size:4,adv:2,quals:0,rule:'laps',race:'l3'};
   var d=tourDraft;
   return '<div class="global-config-card"><h3 class="global-title">🏆 大会を作る</h3>'
-    +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;background:var(--sf2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 8px;font-size:13px"><span class="res-muted" style="white-space:nowrap">'+tToday()+'</span>')
+    +tRow('大会名','<input type="text" id="tdName" maxlength="30" value="'+esc(d.name)+'" placeholder="大会" oninput="tDraftRead()" style="flex:1;min-width:0;'+T_INP+'"><input type="date" id="tdDate" value="'+esc(d.date||tIsoDay())+'" onchange="tDraftRead()" title="大会名の日付（変えられます）" style="width:140px;'+T_INP+'">')
     +'<div class="config-row" style="gap:8px;align-items:flex-start"><label style="width:110px;margin-top:6px">参加パイロット</label><div style="flex:1"><div class="tr-chips" id="tdPilots"></div>'
     +'<div class="tr-step" style="margin-top:6px"><span id="tdCount"></span>　<a href="#" onclick="tDraftAll(true);return false" style="color:var(--accent)">全員</a>・<a href="#" onclick="tDraftAll(false);return false" style="color:var(--accent)">解除</a></div></div></div>'
     +tRow('ライフ',tSel('tdLives',[1,2,3,4,5].map(n=>[n,n+'（'+n+' 回負けで敗退）']),d.lives))
@@ -558,6 +699,7 @@ function tDraftShow(){
 function tDraftRead(){
   var d=tourDraft,v=id=>document.getElementById(id);
   d.name=v('tdName').value;
+  if(v('tdDate'))d.date=v('tdDate').value;
   d.pick=[...document.querySelectorAll('#tdPilots input[data-id]')].filter(x=>x.checked).map(x=>+x.dataset.id);
   var lv=d.lives,hc=d.hcap;d.lives=+v('tdLives').value;
   // the pilots as shown (ticks, or each one's −k), then the mode chosen now
@@ -583,7 +725,8 @@ async function tourCreate(){
   // pilots are found by name in each heat: the same name twice can't be told apart
   var nm=d.pick.map(id=>rosterById[id]&&rosterById[id].name),dup=nm.filter((x,i)=>nm.indexOf(x)!==i);
   if(dup.length){toast('⚠️ 同じ名前のパイロットがいます：'+dup[0]+'（名前を変えてください）',5000);return;}
-  var t={v:1,name:((d.name||'').trim()||'大会')+' '+tToday(),created:Date.now(),cfg:{lives:d.lives,pair:d.pair,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
+  var day=tSlashDay(d.date);
+  var t={v:1,name:((d.name||'').trim()||'大会')+' '+day,day:day,created:Date.now(),cfg:{lives:d.lives,pair:d.pair,size:d.size,adv:d.adv,quals:d.quals,rule:d.rule,race:d.race},
     pilots:[],pil:{},rounds:[],stage:'qual',cur:null};
   // pilots keep their roster order; ids are their place in the tournament
   var hc=tDraftHc();
@@ -674,7 +817,7 @@ function tGuideHtml(){
       '次のヒートの「📢 呼び出し」でパイロットを呼び、「▶ このヒートを開始」でレース画面に設定。',
       'レース画面の「📢 次の準備」で、次のヒートの人に準備してもらう。',
       'スタート → 全員ゴールしたらストップ →「結果を取り込む」。',
-      '全部のヒートが終わると、次のラウンドが自動で組まれます。最後に「💾 SD に保存」。'])
+      '全部のヒートが終わると、次のラウンドが自動で組まれます。最後に「終了」→「結果を保存して終了」。'])
     +'<b style="color:var(--tx);display:block;margin-top:8px">ルール</b>'+li([
       'ヒートで上位に入れないとライフ −1、0 で敗退（ハンデの人は少ないライフから）。',
       '順位は 周回数 → トータルタイム → ベストラップ の順で決めます。',
@@ -683,13 +826,13 @@ function tGuideHtml(){
       '取り込みを間違えた：「↩ 取り消す」で 1 回分戻せます。',
       '組み合わせを変えたい：まだ飛んでいないヒートの 2 人を順にタップで入れ替え。',
       '同じ周波数の人がいる：「⚠ 同じ周波数 ▶ 変える」で空いているチャネルへ。',
-      '来られない・飛べない人がいる：その人の「欠場」をタップ（ライフ −1）。残りの人数が勝ち上がり人数以下なら「✓ 不戦勝で決める」でレースなしで進めます。',
-      'やり直したい：レース画面の「クリア」で「このヒートをやり直す」。「結果を取り込んで次のヒートへ」なら次のヒートがすぐ設定されます。',
+      '来られない・飛べない人がいる：その人の「欠場」をタップ（ライフ −1）。もう一度タップで戻せます。レース画面に設定中のヒートも、スタート前なら付け外しできます（レース画面のパイロットも変わります）。残りの人数が勝ち上がり人数以下なら「✓ 不戦勝で決める」でレースなしで進めます。',
+      'やり直したい：レース画面の「クリア」で「このヒートをやり直す」。そのあと、欠場にした人を戻すこともできます。「結果を取り込んで次のヒートへ」なら次のヒートがすぐ設定されます。',
       '混信を防ぐため、機体の電源は前のヒートが終わってから入れてもらう。'])
     +'</div></details></div>';
 }
 
-// ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "SD に保存") ──
+// ── Past tournaments on the SD card (tour_YYYYMMDD_HHMM.csv, "結果を保存して終了") ──
 var TOUR_FILE=/^tour_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\.csv$/;
 var tourPast={};          // file name -> parsed
 var tourPastSel=null;     // the one shown
@@ -739,7 +882,7 @@ function renderTourFiles(){
   var el=document.getElementById('tourFilesList');if(!el)return;
   var files=tourFiles(),cnt=document.getElementById('tourFilesCount');
   if(cnt)cnt.textContent=files.length?files.length+' 件':'';
-  if(!files.length){el.innerHTML='<p class="res-muted">保存された大会はありません（大会タブの最終順位で「💾 SD に保存」）</p>';return;}
+  if(!files.length){el.innerHTML='<p class="res-muted">保存された大会はありません（大会タブの最終順位で「終了」→「結果を保存して終了」）</p>';return;}
   var missing=[];
   el.innerHTML=files.map(f=>{
     var t=tourPast[f.name];if(!t)missing.push(f.name);
@@ -779,19 +922,25 @@ async function openTourFile(name){
 }
 // The SD tournament's heats, one round at a time (as on the tournament tab).
 var tourPastRound=0,tourPastOpen={};
-var tourLiveRound=-1,tourLiveOpen={};   // the same, under this tournament's final standings (-1: the final)
+var tourLiveRound=-1,tourLiveN=0,tourLiveOpen={};   // the same, under this tournament's final standings (-1: the final)
 function tPastRoundName(n){return n.replace(/^R(\d+)$/,'ラウンド $1');}
 function tPastMark(m){if(m==='欠場')return '<span class="tr-out">欠場</span>';return m==='勝ち上がり'||m==='不戦勝'?'<span class="tr-adv">'+(m==='不戦勝'?'不戦勝':'✓')+'</span>':m==='ライフ-1'?'<span class="tr-out">−1</span>':'';}
 function renderTourPastRound(live){
   var el=document.getElementById(live?'tpLive':'tpRounds'),t=live?(tour&&tLivePast()):tourPast[tourPastSel];if(!el||!t||!t.rounds.length)return;
-  if(live&&!(tourLiveRound>=0&&tourLiveRound<t.rounds.length))tourLiveRound=t.rounds.length-1;
+  // At first (or out of range): the round now.
+  // and when a new round has begun, that round
+  if(live&&(t.rounds.length!==tourLiveN||!(tourLiveRound>=0&&tourLiveRound<t.rounds.length))){tourLiveRound=t.rounds.length-1;tourLiveN=t.rounds.length;}
   var cur=live?tourLiveRound:tourPastRound,opn=live?tourLiveOpen:tourPastOpen,vR=live?'tourLiveRound':'tourPastRound',vO=live?'tourLiveOpen':'tourPastOpen',re='renderTourPastRound('+(live?'true':'')+')';
   var rd=t.rounds[cur];
   var h='<div class="tr-steps">'+t.rounds.map((x,i)=>'<span class="'+(i===cur?'now':'done')+'" style="cursor:pointer" onclick="'+vR+'='+i+';'+re+'">'+esc(x.name)+'</span>').join('')+'</div>';
-  h+='<div class="tr-step" style="margin-bottom:6px">'+esc(tPastRoundName(rd.name))+'：'+rd.heats.filter(Boolean).length+' ヒート</div>';
+  // A picture of this round, or of one heat (the 🖼 dialog, already set).
+  var sdArg=live?'null':'tourPastSel',img=(k,hi)=>'tourImgOpen('+sdArg+',{kind:\''+k+'\',ri:'+cur+',hi:'+hi+'})';
+  var nf=rd.heats.filter(Boolean).length;
+  h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="tr-step" style="flex:1">'+esc(tPastRoundName(rd.name))+'：'+(live?rd.heats.length+' ヒート'+(nf<rd.heats.length?'（終了 '+nf+'）':''):nf+' ヒート')+'</span>'
+    +'<button class="btn-secondary" style="font-size:12px;padding:4px 10px;white-space:nowrap" onclick="'+img('round',0)+'">🖼 このラウンドを画像に</button></div>';
   h+=rd.heats.map((hh,hi)=>{
-    if(!hh)return '';
-    return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'</div>'
+    if(!hh)return live?tReviewWaitHtml(cur,hi,img):'';
+    return '<div class="tr-heat"><div class="h"><b>'+(rd.name==='決勝'?'決勝':'ヒート '+(hi+1))+'</b>'+(hh.some(x=>x.mark==='不戦勝')?'<span class="tr-tag">レースなし</span>':'')+'<span style="flex:1"></span><button class="btn-secondary" style="font-size:12px;padding:3px 8px" title="このヒートを画像にします" onclick="'+img('heat',hi)+'">🖼 画像</button></div>'
       +hh.map((x,i)=>{var k=cur+'/'+hi+'/'+i,open=opn[k];
         return '<div class="tr-p"'+(x.lt.length?' style="cursor:pointer" onclick="'+vO+'[\''+k+'\']=!'+vO+'[\''+k+'\'];'+re+'"':'')+'><span class="tr-ch">'+(x.mark==='不戦勝'||x.mark==='欠場'?'—':(i+1)+' 位')+'</span><span>'+esc(x.name)+(x.lt.length?' <span class="res-muted">'+(open?'▾':'▸')+'</span>':'')+'</span>'
           +'<span class="tr-step">'+(x.mark==='不戦勝'||x.mark==='欠場'?'':x.laps+' 周 '+(x.laps?fmt(x.total):'')+(x.best?'・最速 '+fmt(x.best):''))+'</span><span>'+tPastMark(x.mark)+'</span></div>'
@@ -799,6 +948,14 @@ function renderTourPastRound(live){
       }).join('')+'</div>';
   }).join('');
   el.innerHTML=h;
+}
+// A heat of this tournament not flown yet, in the review: its pilots (the
+// channel, lives, 欠場) and where it stands.
+function tReviewWaitHtml(ri,hi,img){
+  var r=tour&&tour.rounds[ri],h=r&&r.heats[hi];if(!h)return '';
+  var cur=tIsCur(ri,hi),next=ri===tour.rounds.length-1&&r.heats.findIndex(x=>!x.res)===hi;
+  return '<div class="tr-heat"><div class="h"><b>'+(r.kind==='final'?'決勝':'ヒート '+(hi+1))+'</b><span class="tr-tag'+(cur||next?' next':'')+'">'+(cur?'レース画面に設定中':next?'次':'待ち')+'</span><span style="flex:1"></span><button class="btn-secondary" style="font-size:12px;padding:3px 8px" title="このヒートの組み合わせを画像にします" onclick="'+img('heat',hi)+'">🖼 画像</button></div>'
+    +h.pilots.map(id=>{var f=tFreq(id),ab=tAbs(h,id);return '<div class="tr-p"'+(ab?' style="opacity:.55"':'')+'><span class="tr-ch vc" title="'+(f?f+' MHz':'')+'">'+tChan(f)+'</span><span>'+tDot(id)+esc(tName(id))+tHc(id)+'</span><span>'+(r.kind==='qual'?'':tLife(tour.lives[id],tour.cfg.lives))+'</span><span>'+(ab?'<span class="tr-out">欠場</span>':'')+'</span></div>';}).join('')+'</div>';
 }
 function closeTourFile(){tourPastSel=null;var b=document.getElementById('tourFileDetail');if(b)b.style.display='none';renderTourFiles();}
 
@@ -814,7 +971,7 @@ var TIMG_W=1654,TIMG_MAXH=2339,TIMG_PAD=60,TIMG_FIXED=true,TIMG_FONT='"Hiragino 
 function tImgModel(sdName){
   if(sdName){var t=tourPast[sdName];return t&&{name:t.name||'大会',when:t.when,cfg:t.cfg,standings:t.standings,rounds:t.rounds};}   // standings: {name, hc, why, lives, start, wins, losses}
   var hn=tHcList(),d=new Date(tour.created||Date.now());
-  return {live:1,name:tour.name,when:d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2),
+  return {live:1,name:tour.name,when:tour.day||d.getFullYear()+'/'+pad(d.getMonth()+1,2)+'/'+pad(d.getDate(),2),
     cfg:tCfgText()+(hn.length?'（ハンデ：'+hn.join('、')+'）':'')+'・予選 '+(tour.cfg.quals?tour.cfg.quals+' 回（'+TOUR_RULES[tour.cfg.rule]+'）':'なし'),
     standings:tour.final.map(id=>{var w=tWhy(id);return {name:tName(id),hc:tHcOf(id),why:w.t,lives:tour.lives[id]||0,start:tStartLives(id),wins:tour.wins[id]||0,losses:tour.losses[id]||0};}),
     rounds:tLivePast().rounds};
@@ -1145,7 +1302,7 @@ async function tImgSave(o,dest){
       var cv=tImgDraw(b.title,b.pages,i),blob=await new Promise(ok=>cv.toBlob(ok,'image/png'));
       cv.width=cv.height=1;   // let the memory go before the next page
       var name=b.base+(i?'_'+(i+1):'')+'.png';
-      if(dest!=='sd'){saved.push({name:name,url:URL.createObjectURL(blob)});continue;}
+      if(dest!=='sd'){saved.push({name:name,url:URL.createObjectURL(blob),blob:blob});continue;}
       var r=await fetch('/api/sd/upload?path='+encodeURIComponent('/'+name)+'&token='+encodeURIComponent(authToken||''),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:blob});
       if(r.status===403){toast('🔒 ログインし直してください');return;}
       if(!r.ok){toast(r.status===503?'⚠️ SD カードがありません':r.status===413?'⚠️ 画像が大きすぎて保存できませんでした':'⚠️ 保存エラー',4000);return;}
@@ -1173,7 +1330,8 @@ function tImgRounds(){
 }
 function tImgDone(){return tourImgSel.sd?!!tourPast[tourImgSel.sd]:!!(tour&&tour.stage==='done');}
 function tImgCanSd(){return isAuthed&&sdPresent;}
-function tourImgOpen(sdName){
+// pre: {kind, ri, hi} to open with (the heat review's buttons).
+function tourImgOpen(sdName,pre){
   if(!sdName&&!tour)return;
   var dest='local';try{dest=localStorage.getItem('tourImgDest')||'local';}catch(e){}
   tourImgSel={sd:sdName||null,kind:'round',ri:0,hi:0,dest:dest};
@@ -1182,6 +1340,7 @@ function tourImgOpen(sdName){
   if(R.length)tourImgSel.ri=R[R.length-1].i;
   if(!sdName&&tour&&tour.stage!=='done'){var r=tour.rounds[tourImgSel.ri],c=tour.cur&&tour.cur.r===tourImgSel.ri?tour.cur.h:r?r.heats.findIndex(h=>!h.res):0;tourImgSel.hi=Math.max(0,c);}
   else if(R.length)tourImgSel.hi=R[R.length-1].hs[0];
+  if(pre){tourImgSel.kind=pre.kind;tourImgSel.ri=pre.ri;tourImgSel.hi=pre.hi;}
   tImgForm();document.getElementById('tourImgModal').style.display='flex';
 }
 function tImgForm(){
@@ -1216,13 +1375,27 @@ async function tImgGo(){
   if(b&&document.body.contains(b)){b.disabled=false;b.textContent='🖼 作る';}
 }
 // The pictures made for this phone: each to keep.
+// Sending them on (LINE, AirDrop, mail ...) from here, where the browser
+// shares files: only on a secure page (https), so not on the timer's own
+// http address; there the picture is saved first, then sent from Photos.
+var tourImgFiles=[];
+function tImgShareable(){
+  try{return !!(navigator.canShare&&tourImgFiles.length&&navigator.canShare({files:tourImgFiles}));}catch(e){return false;}
+}
+async function tImgShare(){
+  try{await navigator.share({files:tourImgFiles});}
+  catch(e){if(e&&e.name!=='AbortError')toast('⚠️ 送れませんでした。画像を保存してから送ってください',4000);}
+}
 function tImgShow(list){
   tImgFree();tourImgUrls=list.map(x=>x.url);
-  document.getElementById('tiBody').innerHTML='<div class="tr-step" style="margin-bottom:8px">📱 iPhone：画像を長押し →「写真に保存」。Android・PC：「⬇ 保存」。保存した画像は SNS や LINE でそのまま送れます。</div>'
+  tourImgFiles=[];try{tourImgFiles=list.map(x=>new File([x.blob],x.name,{type:'image/png'}));}catch(e){}
+  var share=tImgShareable();
+  document.getElementById('tiBody').innerHTML=(share?'<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn-success" onclick="tImgShare()">📤 送る（LINE など）</button></div>':'')
+    +'<div class="tr-step" style="margin-bottom:8px">📱 iPhone：画像を長押し →「写真に保存」'+(IS_IOS?'（長押しのメニューの「共有」から LINE などへそのまま送れます）':'')+'。Android・PC：「⬇ 保存」。保存した画像は SNS や LINE でそのまま送れます。</div>'
     +list.map(x=>'<div style="margin-bottom:12px"><img src="'+x.url+'" alt="'+esc(x.name)+'" style="width:100%;display:block;border:1px solid var(--bd);border-radius:6px;background:#fff">'
       +'<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><span class="res-muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(x.name)+'</span><a class="btn-secondary res-btn" href="'+x.url+'" download="'+esc(x.name)+'" style="text-decoration:none">⬇ 保存</a></div></div>').join('')
     +'<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn-secondary" onclick="tImgForm()">← 戻る</button><button class="btn-secondary" onclick="tourImgClose()">閉じる</button></div>';
   var box=document.querySelector('#tourImgModal .modal-box');if(box)box.scrollTop=0;
 }
-function tImgFree(){tourImgUrls.forEach(u=>URL.revokeObjectURL(u));tourImgUrls=[];}
+function tImgFree(){tourImgUrls.forEach(u=>URL.revokeObjectURL(u));tourImgUrls=[];tourImgFiles=[];}
 function tourImgClose(){tImgFree();var m=document.getElementById('tourImgModal');if(m)m.style.display='none';}

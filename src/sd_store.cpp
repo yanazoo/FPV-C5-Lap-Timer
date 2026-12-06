@@ -3,6 +3,8 @@
 #include <SPI.h>
 #include <sys/time.h>
 #include <time.h>
+#include "ff.h"
+#include "diskio_impl.h"
 #include "sd_store.h"
 #include "uid_text.h"
 #include "race_files.h"
@@ -29,9 +31,18 @@ struct SdGuard {
 
 static SPIClass sdSpi(FSPI);
 
+// The card's FATFS drive number (0xFF: not mounted), for sdListJson().
+static uint8_t sdDrive = 0xFF;
+
 static bool mount() {
     SD.end();
-    return SD.begin(SD_CS_PIN, sdSpi, 4000000);
+    sdDrive = 0xFF;
+    // SD.begin() takes the first free FATFS drive: this one.
+    BYTE pdrv = 0xFF;
+    if (ff_diskio_get_drive(&pdrv) != ESP_OK) pdrv = 0xFF;
+    bool ok = SD.begin(SD_CS_PIN, sdSpi, 4000000);
+    if (ok) sdDrive = pdrv;
+    return ok;
 }
 
 static void sendStatus() {
@@ -56,6 +67,7 @@ void sdShutdown() {
     SdGuard g;
     if (sdPresent) SD.end();
     sdPresent = false;
+    sdDrive = 0xFF;
 }
 
 // Is the card still there / has one been put in? The only way to tell is
@@ -93,6 +105,13 @@ static int raceNum(const char* name) { return racefiles::number(name); }
 
 // One pass over the card's root: how many race files, the newest one's
 // number and the oldest one's path.
+//
+// Names only (getNextFileName). openNextFile() opened every entry, each a
+// search of the directory from its top (twice: stat, then open), over SPI
+// at 4 MHz: the time grew with the square of the files on the card. With a
+// day or two of races saved (the default keeps every race), saving one
+// (Clear) took seconds, holding the race lock and the web server, and past
+// 5 s the web server's watchdog restarted the timer.
 struct RaceFiles {
     int count = 0, newestN = -1;
     String newest, oldest;
@@ -100,16 +119,16 @@ struct RaceFiles {
 static RaceFiles scanRaceFiles() {
     RaceFiles r;
     File root = SD.open("/");
-    for (File e = root ? root.openNextFile() : File(); e; e = root.openNextFile()) {
-        const char* name = e.name();
-        if (!e.isDirectory() && raceNum(name) >= 0) {
-            r.count++;
-            if (r.newest.isEmpty() || racefiles::older(r.newest.c_str(), name)) r.newest = name, r.newestN = raceNum(name);
-            if (r.oldest.isEmpty() || racefiles::older(name, r.oldest.c_str() + 1)) r.oldest = String(e.path());
-        }
-        e.close();
+    if (!root) return r;
+    bool isDir = false;
+    for (String path = root.getNextFileName(&isDir); path.length(); path = root.getNextFileName(&isDir)) {
+        const char* name = path.c_str() + path.lastIndexOf('/') + 1;
+        if (isDir || raceNum(name) < 0) continue;
+        r.count++;
+        if (r.newest.isEmpty() || racefiles::older(r.newest.c_str(), name)) r.newest = name, r.newestN = raceNum(name);
+        if (r.oldest.isEmpty() || racefiles::older(name, r.oldest.c_str() + 1)) r.oldest = path;
     }
-    if (root) root.close();
+    root.close();
     return r;
 }
 
@@ -357,19 +376,32 @@ String sdListJson() {
     {
         if (eraseRunning) return "[]";   // formatting: the card is busy (never wait for it)
         SdGuard g;
-        if (sdPresent) {
-            File root = SD.open("/");
-            for (File e = root ? root.openNextFile() : File(); e; e = root.openNextFile()) {
-                if (!e.isDirectory()) {
-                    JsonObject o = arr.add<JsonObject>();
-                    o["name"] = String(e.name());
-                    o["size"] = (uint32_t)e.size();
-                    time_t t = e.getLastWrite();
-                    if (t > 1600000000) o["t"] = (uint32_t)t;   // only with the clock set
-                }
-                e.close();
+        // Name, size and time straight from the directory (FATFS), in one
+        // pass: through SD.open() every entry was opened and looked up
+        // three times (see scanRaceFiles), seconds for a card with a few
+        // hundred files, in the web server's task (its watchdog: 5 s).
+        char root[4] = {(char)('0' + sdDrive), ':', '/', 0};
+        FF_DIR dir;
+        if (sdPresent && sdDrive != 0xFF && f_opendir(&dir, root) == FR_OK) {
+            FILINFO fi;
+            while (f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
+                if (fi.fattrib & AM_DIR) continue;
+                JsonObject o = arr.add<JsonObject>();
+                o["name"] = fi.fname;
+                o["size"] = (uint32_t)fi.fsize;
+                // As the VFS's stat() gives it (st_mtime).
+                struct tm tm = {};
+                tm.tm_mday = fi.fdate & 0x1f;
+                tm.tm_mon  = ((fi.fdate >> 5) & 0xf) - 1;
+                tm.tm_year = ((fi.fdate >> 9) & 0x7f) + 80;
+                tm.tm_sec  = (fi.ftime & 0x1f) * 2;
+                tm.tm_min  = (fi.ftime >> 5) & 0x3f;
+                tm.tm_hour = (fi.ftime >> 11) & 0x1f;
+                tm.tm_isdst = -1;
+                time_t t = mktime(&tm);
+                if (t > 1600000000) o["t"] = (uint32_t)t;   // only with the clock set
             }
-            if (root) root.close();
+            f_closedir(&dir);
         }
     }
     String s;
@@ -472,10 +504,10 @@ static int eraseDir(const String& dir) {
         int k = 0;
         File d = SD.open(dir);
         if (!d) break;
-        for (File e = d.openNextFile(); e && k < 16; e = d.openNextFile()) {
-            names[k] = String(e.path());
-            isDir[k] = e.isDirectory();
-            e.close();
+        bool dirEntry = false;
+        for (String path = d.getNextFileName(&dirEntry); path.length() && k < 16; path = d.getNextFileName(&dirEntry)) {
+            names[k] = path;
+            isDir[k] = dirEntry;
             k++;
         }
         d.close();

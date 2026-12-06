@@ -485,6 +485,8 @@ function setBtns(running){
   if(btnClear)btnClear.disabled=locked||running||waiting;
   // Lap buttons on the race cards: admins, while the race runs.
   document.querySelectorAll('.lap-btn').forEach(b=>b.disabled=locked||!running);
+  // The tournament's heat on the race tab: its 欠场 can change until the start.
+  if(typeof tourRaceChanged==='function')tourRaceChanged();
 }
 // Record a lap for this pilot now (a gate pass missed by the receiver).
 async function manualLap(slot,btn){
@@ -506,7 +508,7 @@ function checkFinished(p,finished){
   if(finished){
     ensureAudio();sfx.finish();
     if(voiceEnabled&&announceMode!=='beep'&&announceMode!=='none'){
-      var u=new SpeechSynthesisUtterance(getSpokenName(p)+'、フィニッシュ');u.lang='ja-JP';u.rate=speechRate;speechSynthesis.speak(u);
+      speak(getSpokenName(p)+'、フィニッシュ');   // after the lap call, through the queue
     }
   }
 }

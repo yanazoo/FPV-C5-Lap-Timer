@@ -38,6 +38,17 @@ uint16_t     netRaceHoldSec = NET_RACE_HOLD_DEFAULT_S;
 
 static Preferences prefs;
 
+// One Preferences for every namespace, and two tasks save: the web server
+// (settings, pilots) and loop() (automatic channels). Opened by both at
+// once, one task's keys went into the other's namespace, or were lost when
+// the other closed it. One at a time. Made by loadAll(), first in setup(),
+// before any other task runs.
+static SemaphoreHandle_t prefsLock = nullptr;
+struct PrefsGuard {
+    PrefsGuard()  { if (prefsLock) xSemaphoreTakeRecursive(prefsLock, portMAX_DELAY); }
+    ~PrefsGuard() { if (prefsLock) xSemaphoreGiveRecursive(prefsLock); }
+};
+
 template <size_t N> static void terminate(char (&s)[N]) { s[N - 1] = '\0'; }
 
 static void sanitizePos(osd::Pos& p, osd::Pos dflt) {
@@ -100,6 +111,7 @@ static bool putPilot(int i) {
 }
 
 bool saveRosterPilot(int i) {
+    PrefsGuard pg;
     if (i < 0 || i >= rosterCount) return false;
     prefs.begin("pilots", false);
     bool ok = putPilot(i);
@@ -111,6 +123,7 @@ bool saveRosterPilot(int i) {
 }
 
 bool saveRosterAll() {
+    PrefsGuard pg;
     prefs.begin("pilots", false);
     prefs.clear();
     bool ok = true;
@@ -129,12 +142,14 @@ bool saveRosterAll() {
 }
 
 void saveActive() {
+    PrefsGuard pg;
     prefs.begin("active", false);
     prefs.putBytes("slots", activePilots, sizeof activePilots);
     prefs.end();
 }
 
 void saveSettings() {
+    PrefsGuard pg;
     prefs.begin("settings", false);
     prefs.putBytes("s", &settings, sizeof settings);
     prefs.putBytes("r", &raceRules, sizeof raceRules);
@@ -147,6 +162,7 @@ void saveSettings() {
 }
 
 void saveConnLimits() {
+    PrefsGuard pg;
     prefs.begin("settings", false);
     prefs.putBytes("c", &connLimits, sizeof connLimits);
     prefs.putUShort("hold", loginHoldSec);
@@ -154,12 +170,14 @@ void saveConnLimits() {
 }
 
 void saveMic() {
+    PrefsGuard pg;
     prefs.begin("mic", false);
     prefs.putBytes("cfg", &micCfg, sizeof micCfg);
     prefs.end();
 }
 
 void saveElrs() {
+    PrefsGuard pg;
     prefs.begin("elrs", false);
     prefs.putUInt("ver", kElrsVer);
     prefs.putBytes("cfg", &elrsCfg, sizeof elrsCfg);
@@ -168,6 +186,7 @@ void saveElrs() {
 }
 
 void saveAdminPassword(const String& pw) {
+    PrefsGuard pg;
     adminPassword = pw;
     prefs.begin("auth", false);
     prefs.putString("pw", pw);
@@ -175,6 +194,7 @@ void saveAdminPassword(const String& pw) {
 }
 
 void saveStaIp() {
+    PrefsGuard pg;
     prefs.begin("net", false);
     prefs.putBytes("ipcfg", &staIp, sizeof staIp);
     prefs.end();
@@ -185,6 +205,7 @@ void saveStaIp() {
 static String staKey(const char* base, int i) { return i ? String(base) + i : String(base); }
 
 void saveNet(uint8_t mode, const String& apS, const String& apP, uint16_t fallbackSec, uint16_t raceHoldSec) {
+    PrefsGuard pg;
     netMode = mode;
     netFallbackSec = fallbackSec;
     netRaceHoldSec = raceHoldSec;
@@ -235,6 +256,8 @@ static void seedDefaultPilots() {
 }
 
 void loadAll() {
+    if (!prefsLock) prefsLock = xSemaphoreCreateRecursiveMutex();
+    PrefsGuard pg;
     prefs.begin("pilots", true);
     // No roster in records (a new or erased timer, or one saved by v2.4.x or
     // before): start with the default pilots below (the old keys go); the

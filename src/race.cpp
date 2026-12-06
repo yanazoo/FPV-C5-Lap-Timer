@@ -373,10 +373,11 @@ static void onPass(const C5Pass& p) {
     if (r.justFinished) elrsPilotDone(p.slot, positions[p.slot], r.totalMs);
 }
 
-// All active slots in one message, 10 times a second. Sent with textAll like
-// everything else: it only queues to connected clients, and the library
-// closes a client whose queue fills (a dead phone), so one stale connection
-// can't stop telemetry for everyone else.
+// All active slots in one message, 10 times a second, to admins only
+// (wsTelemetry). It only queues: a client with a few messages still waiting
+// (a slow or dead phone) skips this one, and the library drops new
+// messages for a client whose queue is full (it does not close it), so one
+// stale connection can't stop telemetry for everyone else.
 static void sendTelemetry() {
     int admins, viewers;
     wsCounts(admins, viewers);

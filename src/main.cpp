@@ -59,12 +59,14 @@ void setup() {
 
 void loop() {
     netLoop();
-    // Frees closed clients only: the limits are wsLoop's (the library's own
-    // default closes the oldest past 8, admins included).
-    ws.cleanupClients(24);
+    // No ws.cleanupClients(): the library (v3.11) deletes a client itself as
+    // it disconnects, and the limits are wsLoop's. Called from here (every
+    // loop), it could delete a client the network task was disconnecting at
+    // that moment, which then went on with the freed client.
     wsLoop(millis());
     sysLoop(millis());
     raceLoop();
     notifyLoop(millis());
+    tourSdLoop(millis());
     delay(2);
 }
