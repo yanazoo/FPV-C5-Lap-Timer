@@ -86,7 +86,7 @@ function applyAuthState(){
     var b=document.getElementById(id);if(b)b.title=isAuthed?'':'管理者ログインが必要です';
   });
   document.querySelectorAll('.tab-btn').forEach(function(b,i){
-    var name=['race','tour','config','calib','sd'][i];
+    var name=TAB_NAMES[i];
     if(name===undefined||name==='race'||name==='tour')return;
     b.classList.toggle('locked',!isAuthed);
   });
