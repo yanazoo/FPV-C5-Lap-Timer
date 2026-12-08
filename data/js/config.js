@@ -389,6 +389,15 @@ async function clearChannelAssignments(){
 }
 
 // ── C5 receiver status ────────────────────────────────────────────────────
+function c5FaultAgo(s){return s<60?s+' 秒前':s<3600?Math.floor(s/60)+' 分前':Math.floor(s/3600)+' 時間前';}
+function c5FaultRow(f){
+  if(!f)return '<div class="kv"><span>C5 異常（起動後）</span><b style="color:var(--ok)">なし</b></div>';
+  var ch=(f.mhz||[]).filter(function(m){return m>0;}).join(', ');
+  return '<div class="kv"><span>C5 異常（起動後）</span><b style="color:var(--err)">'+f.n+' 回</b></div>'
+    +'<div class="kv"><span>最後の異常</span><b>'+esc(f.state)+'（'+c5FaultAgo(f.agoS)+'）</b></div>'
+    +'<div class="kv"><span>その時のチャネル</span><b>'+(ch||'—')+' MHz</b></div>'
+    +'<div class="kv"><span>直前60秒のチャネル送信</span><b>'+f.sent+' 回</b></div>';
+}
 function renderC5Status(){
   var el=document.getElementById('c5StatusBody');if(!el)return;
   var c=c5Status;
@@ -398,6 +407,8 @@ function renderC5Status(){
     +(c.online?esc(c.state):'オフライン')+'</b></div>'
     +'<div class="kv"><span>ファームウェア / ゲイン</span><b>'+(c.fw||'-')+' / '+(c.gain>=0?c.gain:'-')+'</b></div>'
     +'<div class="kv"><span>レコード / 欠落 / 不良</span><b>'+c.records+' / '+c.gaps+' / '+c.bad+'</b></div>'
+    +'<div class="kv"><span>チャネル送信（直近60秒）</span><b>'+(c.sentMin!=null?c.sentMin:'-')+' 回</b></div>'
+    +c5FaultRow(c.fault)
     +'<div class="rate-row">';
   for(var s=0;s<N;s++){
     var r=rosterById[activeSlotsLocal[s]];

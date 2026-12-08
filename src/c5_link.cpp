@@ -1,6 +1,7 @@
 #include "c5_link.h"
 #include "c5host.h"
 #include "config.h"
+#include "event_log.h"
 #include "gate_tracker.h"
 
 namespace {
@@ -27,6 +28,31 @@ volatile uint16_t rates[8];
 // and OFFLINE on the pages, now and then, for no reason.
 bool linkOnline = false;
 char linkState[12] = "OFFLINE";
+
+// Batched slot list (link task only): the list waiting to go to the C5,
+// since when it has been unchanged, and when the last one went.
+uint16_t pendMhz[8];
+bool     pendSlots = false;
+uint32_t pendSinceMs = 0, lastSlotsMs = 0;
+bool     slotsEverSent = false;
+// Times of the slot lists sent (for "how many in the last minute").
+constexpr int kSentLog = 32;
+uint32_t sentAt[kSentLog];
+int      sentN = 0, sentHead = 0;
+
+// C5 faults seen by the link task: the C5 leaving SCAN (ERR_RF, OFFLINE,
+// a reboot) while it has channels to scan. Read under mux.
+uint32_t faultCount = 0, faultAtMs = 0, faultSentMin = 0;
+char     faultState[12] = "";
+uint16_t faultMhz[8];
+char     prevState[12] = "OFFLINE";
+
+uint32_t sentLastMinute(uint32_t now) {
+    int n = 0;
+    for (int k = 0; k < sentN; k++)
+        if (now - sentAt[(sentHead - 1 - k + kSentLog) % kSentLog] < 60000UL) n++;
+    return (uint32_t)n;
+}
 
 void writeToC5(void*, const uint8_t* data, size_t len) { Serial1.write(data, len); }
 
@@ -102,17 +128,66 @@ void applyConfig() {
     cfgDirty = gainDirty = resetReq = false;
     portEXIT_CRITICAL(&mux);
 
+    uint32_t now = millis();
     if (dirty) {
-        for (int i = 0; i < 8; i++) {
-            trackers[i].setThresholds(en[i], ex[i]);
-            if (mhz[i] != curMhz[i]) trackers[i].reset();
+        // Thresholds take effect at once (S3 only); the frequencies wait
+        // until the changes stop (see C5_SLOTS_SETTLE_MS).
+        for (int i = 0; i < 8; i++) trackers[i].setThresholds(en[i], ex[i]);
+        if (memcmp(mhz, pendSlots ? pendMhz : curMhz, sizeof mhz) != 0) {
+            memcpy(pendMhz, mhz, sizeof pendMhz);
+            pendSlots = memcmp(mhz, curMhz, sizeof mhz) != 0;
+            pendSinceMs = now;
         }
-        if (c5.setSlots(mhz)) memcpy(curMhz, mhz, sizeof curMhz);
-        else Serial.println("[C5] slot list rejected (frequency out of 5180-5917 MHz)");
+    }
+    if (pendSlots && now - pendSinceMs >= C5_SLOTS_SETTLE_MS &&
+        (!slotsEverSent || now - lastSlotsMs >= C5_SLOTS_GAP_MS)) {
+        pendSlots = false;
+        if (c5.setSlots(pendMhz)) {
+            for (int i = 0; i < 8; i++)
+                if (pendMhz[i] != curMhz[i]) trackers[i].reset();
+            memcpy(curMhz, pendMhz, sizeof curMhz);
+            lastSlotsMs = now;
+            slotsEverSent = true;
+            sentAt[sentHead] = now;
+            sentHead = (sentHead + 1) % kSentLog;
+            if (sentN < kSentLog) sentN++;
+            logEvent(LOG_C5, LOG_CHANNELS, "", curMhz, sentLastMinute(now));
+        } else {
+            Serial.println("[C5] slot list rejected (frequency out of 5180-5917 MHz)");
+        }
     }
     if (gDirty) c5.setGain(gain);
     if (reset)
         for (auto& t : trackers) t.reset();
+}
+
+// Log the C5 leaving SCAN (and coming back) with the channels it had and
+// how many slot lists went to it in the minute before: to see which
+// channel changes, how often, a crash follows.
+void noteState(const char* state) {
+    if (!strcmp(state, prevState)) return;
+    uint32_t now = millis();
+    bool hasSlots = false;
+    for (int i = 0; i < 8; i++) hasSlots |= curMhz[i] != 0;
+    bool wasScan = !strcmp(prevState, "SCAN"), isScan = !strcmp(state, "SCAN");
+    if (wasScan && !isScan && hasSlots && strcmp(state, "UPDATE") != 0) {
+        uint32_t sent = sentLastMinute(now);
+        portENTER_CRITICAL(&mux);
+        faultCount++;
+        faultAtMs = now;
+        faultSentMin = sent;
+        strlcpy(faultState, state, sizeof faultState);
+        memcpy(faultMhz, curMhz, sizeof faultMhz);
+        portEXIT_CRITICAL(&mux);
+        char d[48];
+        snprintf(d, sizeof d, "SCAN -> %s", state);
+        logEvent(LOG_C5, LOG_FAULT, d, curMhz, sent);
+    } else if (!wasScan && isScan && faultCount) {
+        char d[48];
+        snprintf(d, sizeof d, "%s -> SCAN", prevState);
+        logEvent(LOG_C5, LOG_BACK, d, curMhz, sentLastMinute(now));
+    }
+    strlcpy(prevState, state, sizeof prevState);
 }
 
 void linkTask(void*) {
@@ -131,6 +206,7 @@ void linkTask(void*) {
         bool on = c5.online(micros());
         char state[sizeof linkState];
         strlcpy(state, on ? c5.state() : "OFFLINE", sizeof state);
+        noteState(state);
         portENTER_CRITICAL(&mux);
         linkOnline = on;
         memcpy(linkState, state, sizeof state);
@@ -272,5 +348,14 @@ C5Status c5Status() {
     const c5host::Counters& n = c5.counters();
     s.records = n.records, s.seqGaps = n.seqGaps, s.badRecords = n.badRecords, s.badLines = n.badLines;
     for (int i = 0; i < 8; i++) s.rate[i] = rates[i];
+    uint32_t now = millis();
+    portENTER_CRITICAL(&mux);
+    s.faults = faultCount;
+    s.faultAgoS = faultCount ? (now - faultAtMs) / 1000 : 0;
+    s.faultSentMin = faultSentMin;
+    memcpy(s.faultState, faultState, sizeof s.faultState);
+    memcpy(s.faultMhz, faultMhz, sizeof s.faultMhz);
+    portEXIT_CRITICAL(&mux);
+    s.sentMin = sentLastMinute(now);   // racy read of the link task's log: telemetry only
     return s;
 }

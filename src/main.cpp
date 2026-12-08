@@ -12,6 +12,7 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 #include "c5_link.h"
+#include "event_log.h"
 #include "data_model.h"
 #include "elrs.h"
 #include "http_routes.h"
@@ -68,5 +69,6 @@ void loop() {
     raceLoop();
     notifyLoop(millis());
     tourSdLoop(millis());
+    logLoop();
     delay(2);
 }

@@ -423,6 +423,16 @@ void sendC5Status() {
     d["records"]  = c.records;
     d["gaps"]     = c.seqGaps;
     d["bad"]      = c.badRecords;
+    d["sentMin"]  = c.sentMin;
+    if (c.faults) {
+        JsonObject f = d["fault"].to<JsonObject>();
+        f["n"]     = c.faults;
+        f["state"] = c.faultState;
+        f["agoS"]  = c.faultAgoS;
+        f["sent"]  = c.faultSentMin;
+        JsonArray fm = f["mhz"].to<JsonArray>();
+        for (int i = 0; i < 8; i++) fm.add(c.faultMhz[i]);
+    }
     // The S3's own chip temperature (its internal sensor; runs 10-20 C above
     // the air around it), for the header. In the sensor's high range
     // (sysCpuTemp): temperatureRead()'s 10-50 C range read high temperatures

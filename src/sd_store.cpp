@@ -167,6 +167,19 @@ void sdSetClock(int64_t epochMs, int tzMin) {
     clockValid = true;
 }
 
+bool sdClockKnown() { return clockValid; }
+
+void sdLocalTime(time_t utc, char* out, size_t cap) {
+    if (!cap) return;
+    out[0] = 0;
+    if (!clockValid || !utc) return;
+    time_t local = utc + (time_t)clockTzMin * 60;
+    struct tm lt = {};
+    gmtime_r(&local, &lt);
+    snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour,
+             lt.tm_min, lt.tm_sec);
+}
+
 void sdNoteRaceStart() {
     raceStartUtc     = clockValid ? time(nullptr) : 0;
     raceStartTz      = clockTzMin;

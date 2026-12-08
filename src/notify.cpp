@@ -1,4 +1,5 @@
 #include "notify.h"
+#include "event_log.h"
 #include <Preferences.h>
 #include "c5_link.h"
 #include "config.h"
@@ -138,6 +139,7 @@ void watch(uint32_t now) {
     bool hostUp = ns.ap && !ns.connected;
     if (joined && !wasJoined) {
         if (!everJoined || wifiAlarmed) beepDouble(EV_WIFI);   // a short drop passes without a sound
+        if (wifiAlarmed) logEvent(LOG_S3, LOG_BACK, "WiFi 再接続");
         everJoined = true;
         wifiLostAt = 0;
         wifiAlarmed = false;
@@ -150,6 +152,7 @@ void watch(uint32_t now) {
         wifiAlarmed = true;
         if (buzFor(EV_WIFI)) alarmUntil = (now + ALARM_BUZZ_MS) | 1;
         Serial.println("[Notify] WiFi still lost: warning");
+        logEvent(LOG_S3, LOG_FAULT, "WiFi 切断が続いている");
     }
     if (hostUp) { wifiLostAt = 0; wifiAlarmed = false; }   // fell back: the access point is ours
     wasJoined = joined;
@@ -160,8 +163,16 @@ void watch(uint32_t now) {
     if (!c5 && c5Was) { beepLong5(EV_C5); c5Lost = true; }
     c5Was = c5;
     bool np = elrsCfg.enabled && elrsStatus().connected;
-    if (np && !npWas) { beepShort(EV_NETPACK); npLost = false; }
-    if (!np && npWas && elrsCfg.enabled) { beepLong5(EV_NETPACK); npLost = true; }
+    if (np && !npWas) {
+        beepShort(EV_NETPACK);
+        if (npLost) logEvent(LOG_S3, LOG_BACK, "netpack 再接続");
+        npLost = false;
+    }
+    if (!np && npWas && elrsCfg.enabled) {
+        beepLong5(EV_NETPACK);
+        npLost = true;
+        logEvent(LOG_S3, LOG_FAULT, "netpack 切断");
+    }
     if (!elrsCfg.enabled) npLost = false;
     npWas = np;
 }
@@ -199,6 +210,9 @@ void watchBattery(uint32_t now) {
     bool low = vbatAlarmV > 0 && vbat >= 0.5f && vbat < vbatAlarmV;
     if (low && !vbatLow) {
         Serial.printf("[Notify] battery low: %.2f V\n", vbat);
+        char d[48];
+        snprintf(d, sizeof d, "バッテリー低下 %.2f V", vbat);
+        logEvent(LOG_S3, LOG_WARN, d);
         vbatBeepAt = now;   // at once, then every 30 s
     }
     vbatLow = low;

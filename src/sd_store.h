@@ -14,6 +14,10 @@ bool   sdRewriteRace(const String& path, const race::Core& c, uint32_t elapsedMs
 // browser's UTC offset in minutes. Sets the system time, so race files get
 // real timestamps too.
 void   sdSetClock(int64_t epochMs, int tzMin);
+// "YYYY-MM-DD HH:MM:SS" local time of a UTC time, or "" while the timer
+// doesn't know the date (utc 0 or the clock never set).
+void   sdLocalTime(time_t utc, char* out, size_t cap);
+bool   sdClockKnown();
 // A fresh race started (caller holds gLock): remember its wall-clock start
 // and rules for the "#FPVC5" line sdSaveRace writes.
 void   sdNoteRaceStart();
