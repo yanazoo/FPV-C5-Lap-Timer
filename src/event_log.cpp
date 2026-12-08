@@ -1,5 +1,4 @@
 #include "event_log.h"
-#include <ArduinoJson.h>
 #include <time.h>
 #include "data_model.h"
 #include "sd_store.h"
@@ -124,41 +123,57 @@ void logLoop() {
     String out;
     if (size <= 0) out += kHeader;
     for (int i = 0; i < n; i++) csvLine(batch[i], out);
-    // A failed write (card busy or pulled) is not retried: the RAM log keeps it.
-    sdAppendFile(LOG_FILE, (const uint8_t*)out.c_str(), out.length(), size <= 0);
+    // Always append (never truncate): a size that failed to read must not
+    // wipe the file; at worst a header line repeats. A failed write (card
+    // busy or pulled) is not retried: the RAM log keeps it.
+    sdAppendFile(LOG_FILE, (const uint8_t*)out.c_str(), out.length(), false);
     sdDoneSeq = batch[n - 1].seq + 1;
 }
 
+// JSON text for a fixed or C5-reported string (no control characters
+// expected; quotes and backslashes escaped all the same).
+void jsonStr(String& out, const char* v) {
+    out += '"';
+    for (const char* p = v; *p; p++) {
+        if (*p == '"' || *p == '\\') out += '\\';
+        if ((uint8_t)*p >= 0x20) out += *p;
+    }
+    out += '"';
+}
+
+// Written as text, not with a JsonDocument: 300 rows would take ~100 KB of
+// the internal RAM the WiFi and web server live on. A String this size is
+// allocated in PSRAM.
 String logJson() {
     Entry* all = (Entry*)heap_caps_malloc(sizeof(Entry) * LOG_LINES, MALLOC_CAP_SPIRAM);
     if (!all) all = (Entry*)malloc(sizeof(Entry) * LOG_LINES);
     if (!all) return R"({"rows":[]})";
     int n = snapshot(0, all, LOG_LINES, true);
-    JsonDocument d;
-    d["sd"] = sdPresent;
-    d["file"] = LOG_FILE;
-    d["max"] = LOG_LINES;
-    JsonArray rows = d["rows"].to<JsonArray>();
-    char when[24];
+    String out;
+    out.reserve(96 + n * 170);
+    out += "{\"sd\":";
+    out += sdPresent ? "true" : "false";
+    out += ",\"file\":\"" LOG_FILE "\",\"max\":";
+    out += LOG_LINES;
+    out += ",\"rows\":[";
+    char when[24], num[96];
     for (int i = n - 1; i >= 0; i--) {
         const Entry& e = all[i];
-        JsonObject r = rows.add<JsonObject>();
         sdLocalTime(e.utc, when, sizeof when);
-        r["t"] = when;
-        r["ms"] = e.ms;
-        r["src"] = srcName(e.src);
-        r["kind"] = (int)e.kind;
-        r["detail"] = e.detail;
+        snprintf(num, sizeof num, "%s{\"t\":\"%s\",\"ms\":%lu,\"src\":\"%s\",\"kind\":%d,\"detail\":", i == n - 1 ? "" : ",",
+                 when, (unsigned long)e.ms, srcName(e.src), (int)e.kind);
+        out += num;
+        jsonStr(out, e.detail);
         if (hasMhz(e)) {
-            JsonArray m = r["mhz"].to<JsonArray>();
-            for (int k = 0; k < 8; k++) m.add(e.mhz[k]);
-            r["sent"] = e.sentMin;
+            snprintf(num, sizeof num, ",\"mhz\":[%u,%u,%u,%u,%u,%u,%u,%u],\"sent\":%u", e.mhz[0], e.mhz[1], e.mhz[2],
+                     e.mhz[3], e.mhz[4], e.mhz[5], e.mhz[6], e.mhz[7], e.sentMin);
+            out += num;
         }
+        out += '}';
     }
+    out += "]}";
     free(all);
-    String s;
-    serializeJson(d, s);
-    return s;
+    return out;
 }
 
 String logCsv() {

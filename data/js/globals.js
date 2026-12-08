@@ -95,6 +95,8 @@ function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 // RSSI bar: floor (~100) to a strong close pass (~900).
 function rssiPct(v){return Math.max(0,Math.min(100,((v-100)/(900-100))*100));}
 
+// The tab bar's buttons in order (Login after them).
+var TAB_NAMES=['race','tour','config','calib','sd','log'];
 var sdPollSent=null;   // what the timer was last told (null: not told, or it failed)
 function switchTab(tab){
   // Soft auth gate — non-race tabs require admin login.
@@ -104,7 +106,7 @@ function switchTab(tab){
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('pane-'+tab).classList.add('active');
-  document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd','log'].indexOf(tab)].classList.add('active');
+  document.querySelectorAll('.tab-btn')[TAB_NAMES.indexOf(tab)].classList.add('active');
   // Scrolled further down than the new tab reaches (a long SD list, then
   // the race tab): iPhone Safari can leave the screen blank until the next
   // flick. Move the page up to the new tab's end ourselves.
