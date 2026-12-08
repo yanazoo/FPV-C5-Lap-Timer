@@ -104,7 +104,7 @@ function switchTab(tab){
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('pane-'+tab).classList.add('active');
-  document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd'].indexOf(tab)].classList.add('active');
+  document.querySelectorAll('.tab-btn')[['race','tour','config','calib','sd','log'].indexOf(tab)].classList.add('active');
   // Scrolled further down than the new tab reaches (a long SD list, then
   // the race tab): iPhone Safari can leave the screen blank until the next
   // flick. Move the page up to the new tab's end ourselves.
@@ -143,6 +143,7 @@ function tabLoad(tab){
     },50);
   }
   if(tab==='sd') refreshSdFiles();
+  if(tab==='log'&&typeof loadLog==='function') loadLog();
   if(tab==='tour'&&typeof loadTour==='function')loadTour();
   if(tab==='config'){
     if(typeof loadPasswordField==='function')loadPasswordField();

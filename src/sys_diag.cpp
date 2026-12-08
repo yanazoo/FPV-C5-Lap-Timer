@@ -1,4 +1,5 @@
 #include "sys_diag.h"
+#include "event_log.h"
 #include "fw_update.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -84,6 +85,10 @@ void sysBootNote() {
     p.end();
     Serial.printf("[Sys] start #%lu, reason: %s%s\n", (unsigned long)boots, reasonName(bootReason),
                   isCrash(bootReason) ? "  (after a crash)" : "");
+    char d[48];
+    snprintf(d, sizeof d, "%s #%lu (%s)", isCrash(bootReason) ? "クラッシュ後の起動" : "起動", (unsigned long)boots,
+             reasonName(bootReason));
+    logEvent(LOG_S3, isCrash(bootReason) ? LOG_FAULT : LOG_INFO, d);
 }
 
 void sysClearCrashes() {
@@ -101,7 +106,27 @@ void sysClearCrashes() {
 
 void sysRequestRestart(uint32_t inMs) { restartAt = millis() + (inMs ? inMs : 1); }
 
+// Free memory running low (and recovering), into the event log.
+static void watchHeap(uint32_t now) {
+    static uint32_t lastLook = 0;
+    static bool low = false;
+    if (now - lastLook < 5000) return;
+    lastLook = now;
+    uint32_t free = ESP.getFreeHeap();
+    char d[48];
+    if (!low && free < 30000) {
+        low = true;
+        snprintf(d, sizeof d, "メモリ不足 %lu KB", (unsigned long)(free / 1024));
+        logEvent(LOG_S3, LOG_WARN, d);
+    } else if (low && free > 45000) {
+        low = false;
+        snprintf(d, sizeof d, "メモリ回復 %lu KB", (unsigned long)(free / 1024));
+        logEvent(LOG_S3, LOG_BACK, d);
+    }
+}
+
 void sysLoop(uint32_t now) {
+    watchHeap(now);
     uint32_t at = restartAt;
     if (!at || (int32_t)(now - at) < 0) return;
     restartAt = 0;

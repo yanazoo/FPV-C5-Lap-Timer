@@ -13,6 +13,7 @@
 #include "nvs_store.h"
 #include "race.h"
 #include "sd_store.h"
+#include "event_log.h"
 #include "sys_diag.h"
 #include "wifi_mgr.h"
 #include "ws_handler.h"
@@ -1289,6 +1290,28 @@ void registerHttpRoutes() {
         Serial.println("[Web] every page asked to reload");
         wsText(R"({"type":"reload"})");
     });
+    // Event log (S3 and C5): the page's list, its CSV, a copy on the SD card,
+    // and clearing the page's view.
+    server.on(AsyncURIMatcher::exact("/api/log"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        req->send(200, "application/json", logJson());
+    });
+    server.on(AsyncURIMatcher::exact("/api/log.csv"), HTTP_GET, [](AsyncWebServerRequest* req) {
+        AsyncWebServerResponse* r = req->beginResponse(200, "text/csv; charset=utf-8", logCsv());
+        r->addHeader("Content-Disposition", "attachment; filename=\"timer_log.csv\"");
+        req->send(r);
+    });
+    server.on(AsyncURIMatcher::exact("/api/log/sd"), HTTP_POST, [](AsyncWebServerRequest* req) {
+        String path = sdStampedName("log", ".csv");
+        String csv = logCsv();
+        bool done = sdPresent && sdWriteFile(path, (const uint8_t*)csv.c_str(), csv.length());
+        req->send(200, "application/json",
+                  done ? String(R"({"ok":true,"path":")") + path + "\"}" : String(R"({"ok":false})"));
+    });
+    server.on(AsyncURIMatcher::exact("/api/log/clear"), HTTP_POST, [](AsyncWebServerRequest* req) {
+        logClear();
+        ok(req);
+    });
+
     // Why the timer last started, crashes since, and free memory.
     server.on(AsyncURIMatcher::exact("/api/sys"), HTTP_GET, [](AsyncWebServerRequest* req) {
         req->send(200, "application/json", sysJson());

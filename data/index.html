@@ -250,6 +250,16 @@ footer{background:var(--sf);border-top:1px solid var(--bd);text-align:center;pad
 .sd-erase-btn{flex-shrink:0;background:transparent;color:var(--err);border:1px solid var(--err);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .res-head{display:flex;align-items:center;gap:6px;margin-bottom:10px;font-size:14px}
 .res-muted{color:var(--muted);font-size:12px}
+.log-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;font-size:13px}
+.log-wrap{max-height:60vh;overflow:auto;-webkit-overflow-scrolling:touch}
+.log-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.log-table th{position:sticky;top:0;background:var(--sf);color:var(--muted);font-weight:normal;text-align:left;padding:4px 6px;white-space:nowrap}
+.log-table td{padding:4px 6px;vertical-align:top}
+.log-table tr.hd td{border-top:1px solid var(--bd)}
+.log-table tr.dt td{padding-top:0;padding-left:14px;word-break:break-all}
+.log-table td.w{white-space:nowrap}
+.log-table tr.k1 td.kd,.log-table tr.k3 td.kd{color:var(--err);font-weight:bold}
+.log-table tr.k2 td.kd{color:var(--ok)}
 .res-btn{padding:4px 10px;font-size:12px}
 .res-head-btn{width:96px;height:30px;padding:0 4px;font-size:11px;white-space:nowrap;flex-shrink:0}
 .res-head b,.res-head .res-muted{white-space:nowrap}
@@ -506,6 +516,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       <button class="tab-btn"        onclick="switchTab('config')">設定</button>
       <button class="tab-btn"        onclick="switchTab('calib')">Calib</button>
       <button class="tab-btn"        onclick="switchTab('sd')">SD</button>
+      <button class="tab-btn"        onclick="switchTab('log')">ログ</button>
       <button id="authBtn" class="tab-btn" onclick="onAuthBtn()">Login</button>
     </nav>
   </div>
@@ -1097,6 +1108,26 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
   </div>
 </section>
 
+<section id="pane-log" class="tab-pane">
+  <h2 class="section-title">📋 ログ（タイマー S3 / C5 受信機）</h2>
+  <div class="card">
+    <div class="res-head"><b>イベント</b><span id="logCount" class="res-muted"></span>
+      <span style="flex:1"></span>
+      <button onclick="loadLog()" class="btn-secondary res-btn res-head-btn">🔄 更新</button></div>
+    <div class="log-tools">
+      <label><input type="checkbox" id="logOnlyFault" onchange="renderLog()"> 異常・警告だけ</label>
+      <select id="logSrc" onchange="renderLog()"><option value="">S3 と C5</option><option value="S3">S3 だけ</option><option value="C5">C5 だけ</option></select>
+    </div>
+    <div class="log-tools">
+      <button onclick="downloadLogCsv()" class="btn-secondary res-btn">⬇ CSV ダウンロード</button>
+      <button onclick="saveLogToSd()" class="btn-secondary res-btn" id="logSdBtn">💾 SD に CSV 保存</button>
+      <button onclick="clearLogView()" class="btn-secondary res-btn">表示をクリア</button>
+    </div>
+    <p id="logSdNote" class="res-muted"></p>
+    <div id="logBody" class="log-wrap"><p class="res-muted">読み込み中…</p></div>
+  </div>
+</section>
+
 </main>
 <footer><p>FPV C5 Lap Timer — FPVGate C5MK + ELRS OSD — MAX 40 pilots</p></footer>
 
@@ -1279,7 +1310,7 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 // The timer's own page is built with these scripts inline instead
 // (tools/webui_build.py): one request for the whole page.
 (function(){
-  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','tour','ws'];
+  var files=['globals','audio','auth','race','config','calib','sd','results','rssirec','tour','logview','ws'];
   function load(i,tries){
     if(i>=files.length)return;
     var s=document.createElement('script');

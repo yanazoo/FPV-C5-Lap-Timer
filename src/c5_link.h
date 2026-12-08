@@ -20,6 +20,13 @@ struct C5Status {
     int      gain;
     uint32_t records, seqGaps, badRecords, badLines;
     uint16_t rate[8];   // readings per second per slot
+    uint32_t sentMin;   // slot lists sent to the C5 in the last 60 s
+    // C5 faults (left SCAN while it had channels: ERR_RF, OFFLINE, reboot):
+    // how many since boot, and the last one's state, age, channels and the
+    // slot lists sent in the minute before it.
+    uint32_t faults, faultAgoS, faultSentMin;
+    char     faultState[12];
+    uint16_t faultMhz[8];
 };
 
 struct C5SlotLive {

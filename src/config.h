@@ -47,6 +47,12 @@
 #define REC_MIN_DEFAULT  30
 #define REC_MIN_MAX      240
 #define SIGNAL_LOST_MS    300UL
+// Channel changes to the C5 are batched: the slot list goes out once nothing
+// has changed for C5_SLOTS_SETTLE_MS, and at most once per C5_SLOTS_GAP_MS.
+// Clicking through channels made the C5 replace its list many times a
+// second, and the C5 was seen to crash under that.
+#define C5_SLOTS_SETTLE_MS 400UL
+#define C5_SLOTS_GAP_MS    500UL
 
 // ── WiFi access point ──────────────────────────────────────────────────────
 // Public defaults (also in the README). Change them from the Config tab:
