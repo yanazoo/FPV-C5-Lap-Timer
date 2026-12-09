@@ -23,6 +23,8 @@ MAG_D = 3.2; MAG_H = 1.6;         // 3 x 1.5 mm neodymium magnets
 AXLE = 2.6; AXLE_CLR = 0.2;       // the door's own axle stubs, snapped into the case ears
 THROAT = 2.25;                    // snap opening above the ear socket (narrower than the axle)
 USB_HOLE = [9.3, 3.5];            // USB-C hole in the back face (socket 8.94 x 3.26)
+SD_HOLE = [12.5, 2.6];            // S3 Sense microSD slot hole (card 11 x 0.8 mm + room for a fingernail)
+SD_DZ = 6.3;                      // card centre height above the board top (measure your Sense stack)
 SCREW = 1.7;                      // M2 self-tapping screw pilot hole (front corner posts)
 KR = DT;                          // knuckle radius (door top flush with knuckle top)
 KL = 8;                           // case knuckle length (front and back)
@@ -71,10 +73,12 @@ module base() {
         // back: a pocket inside the wall for each XIAO's USB end (open at the bottom),
         // and a hole just the size of the USB-C socket through the skin left outside it
         for (i = [0:2]) {
-            translate([bx(XIAO_X[i]) - 0.3, XY0 - 0.05, -1]) cube([18.4, -XY0 + 0.06, BTOP + (i == 1 ? 5.6 : 4.8) + 1]);
+            translate([bx(XIAO_X[i]) - 0.3, XY0 - 0.05, -1]) cube([18.4, -XY0 + 0.06, BTOP + (i == 1 ? SD_DZ + SD_HOLE[1]/2 + 0.4 : 4.8) + 1]);
             translate([bx(XIAO_X[i] + 8.9), -WALL - 1, BTOP + 2.6]) rotate([-90, 0, 0])
                 hull() for (x = [-1, 1]) translate([x * (USB_HOLE[0] - USB_HOLE[1]) / 2, 0, 0]) cylinder(d = USB_HOLE[1], h = WALL + 1);
         }
+        // S3 Sense microSD slot, above the S3's USB-C (the card face sits on the module's USB edge)
+        translate([bx(XIAO_X[1] + 8.9) - SD_HOLE[0]/2, -WALL - 1, BTOP + SD_DZ - SD_HOLE[1]/2]) cube([SD_HOLE[0], WALL + 1, SD_HOLE[1]]);
         // groove for the floor's back lip
         translate([-0.01, -0.8, 0.4]) cube([IX + 0.02, 0.81, 1.2]);
         // front: switch tab slot and LED slot (open at the bottom), SMA bulkhead hole
@@ -121,7 +125,7 @@ module post(w, right) {
 module magnet_boss(back) {
     y = back ? 0 : IY - 4.5;
     yw = back ? 0 : IY - 0.01;
-    zw = back ? BTOP + 5.8 : ZR - 8.5;   // the back one stays clear of the S3 Sense board
+    zw = back ? BTOP + SD_DZ + SD_HOLE[1]/2 + 0.8 : ZR - 8.5;   // the back one stays clear of the S3 Sense board and SD slot
     difference() {
         hull() {
             translate([IX/2 - 6, y, ZR - (back ? 3 : 4)]) cube([12, 4.5, back ? 3 : 4]);
@@ -218,7 +222,10 @@ module board() {
             color("#c9ccd1") translate([8.9, -USB_OH, 1.0 + 1.6]) rotate([-90, 0, 0])   // USB-C socket (stadium 8.94 x 3.26)
                 hull() for (x = [-2.84, 2.84]) translate([x, 0, 0]) cylinder(d = 3.26, h = 7.5);
         }
-        color("#2a2a2a") translate([22.8, by(0), BT + 3.4]) cube([17.8, 21, 1.0]);
+        // S3 Sense expansion board above the USB-C, microSD socket + card at its USB end (preview)
+        color("#2a2a2a") translate([22.8, by(0), BT + 4.3]) cube([17.8, 21, 1.0]);
+        color("#c9ccd1") translate([22.8 + 8.9 - 7, by(0), BT + 5.3]) cube([14, 15, 1.9]);
+        color("#333") translate([22.8 + 8.9 - 5.5, by(0) + 0.05, BT + SD_DZ - 0.4]) cube([11, 15, 0.8]);
         for (x = [23.4, 40.4]) color("#2b4fa8") translate([x, by(28.9), BT]) cylinder(d = 6.3, h = 5.6);
         color("#222") translate([52.0, by(28.5), BT]) cylinder(d = 12, h = 9.5);
         color("#c9ccd1") translate([SW_X - 3.35, by(41.15) - 1, BT]) cube([6.7, 2.6, 1.4]);
