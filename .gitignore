@@ -7,3 +7,6 @@ compile_commands.json
 .vscode/ipch
 .vscode/c_cpp_properties.json
 __pycache__/
+hardware/carrier/*.kicad_prl
+hardware/carrier/*-backups/
+hardware/carrier/fp-info-cache
