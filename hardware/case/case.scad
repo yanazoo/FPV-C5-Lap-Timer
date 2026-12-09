@@ -5,7 +5,7 @@
 // part = "base" | "door_l" | "door_r" | "assembly"
 //   openscad -D 'part="base"' -o base.stl case.scad
 part = "assembly";
-open_deg = 100;          // door angle for the assembly view (0 = closed)
+open_deg = 95;           // door angle for the assembly view (0 = closed; the doors stop at about 97)
 $fn = 48;
 
 // ── parameters ───────────────────────────────────────────────────────────
@@ -30,7 +30,8 @@ BZ = FLOOR + UNDER;               // board bottom
 BTOP = BZ + BT;                   // board top
 ZR = BTOP + ABOVE;                // rim height = hinge axis height
 OY0 = -WALL; OY1 = IY + WALL;     // outer y range
-AX = WALL + KG + KR;              // hinge axis distance outside the inner wall face
+AX = WALL - KR - KG;              // hinge axis x = -AX: inside the side wall top (hidden hinge)
+BI = -AX + KR + KG + 0.8;         // inner extent of the thickened wall band that holds the hinge
 
 // board coordinates (origin back-left of the board, y to the front) -> case
 function bx(x) = CLR + x;
@@ -41,9 +42,12 @@ module rbox(p, s, r = 1.5) translate(p) hull() for (x = [r, s[0]-r], y = [r, s[1
 
 module base() {
     difference() {
-        union() {
-            rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR]);
-            for (s = [0, 1]) case_knuckles(s);
+        intersection() {
+            union() {
+                rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR]);
+                for (s = [0, 1]) case_knuckles(s);
+            }
+            rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR + DT]);
         }
         // cavity
         translate([0, 0, FLOOR]) cube([IX, IY, ZR]);
@@ -62,6 +66,8 @@ module base() {
         translate([IX/2, IY + WALL + 1, ZR]) rotate([90, 0, 0]) cylinder(r = 4, h = WALL + 2);
         // pin holes through the case knuckles
         for (s = [0, 1]) translate([s ? IX + AX : -AX, OY0 - 1, ZR]) rotate([-90, 0, 0]) cylinder(d = PIN_CASE, h = IY + 2*WALL + 2);
+        // trough the door knuckle turns in
+        for (s = [0, 1]) translate([s ? IX + AX : -AX, OY0 + KL, ZR]) rotate([-90, 0, 0]) cylinder(r = KR + KG, h = OY1 - OY0 - 2*KL);
     }
     // board ledges (left/right/front) and back posts
     for (x = [0, IX - 1.4]) translate([x, by(0), FLOOR]) cube([1.4, BD + CLR, UNDER]);
@@ -85,13 +91,20 @@ module magnet_boss(y) {
 }
 
 module case_knuckles(right) {
-    ax = right ? IX + AX : -AX;
-    wx = right ? IX + WALL - 0.01 : -WALL + 0.01;
-    for (y0 = [OY0, OY1 - KL]) {
-        // knuckle + 45 degree web down to the wall (prints without support)
+    // The hinge sits inside the top of the side wall, so nothing sticks out.
+    // A thicker band along the wall top holds the pin; its underside is a 45 degree slope (no support).
+    translate([right ? IX : 0, 0, 0]) mirror([right ? 1 : 0, 0, 0]) {
         hull() {
-            translate([ax, y0, ZR]) rotate([-90, 0, 0]) cylinder(r = KR, h = KL);
-            translate([wx, y0, ZR - KR - (AX - WALL)]) cube([0.01, KL, KR + (AX - WALL)]);
+            translate([-WALL + 0.01, 0, ZR - KR - KG - 1.0]) cube([WALL + BI - 0.01, IY, KR + KG + 1.0]);
+            translate([-WALL + 0.01, 0, ZR - KR - KG - 1.0 - BI]) cube([WALL, IY, 0.01]);
+        }
+        // knuckle "ears" at the front and back, flush with the outer face and the door top
+        for (y0 = [OY0, OY1 - KL]) {
+            hull() {
+                translate([-WALL, y0, ZR - 0.01]) cube([0.01, KL, DT + 0.01]);
+                translate([-AX, y0, ZR]) rotate([-90, 0, 0]) cylinder(r = KR, h = KL);
+            }
+            translate([-WALL, y0, ZR - KR]) cube([BI + WALL, KL, KR]);
         }
     }
 }
