@@ -40,9 +40,10 @@ PARTS = {
     'Q1': ('AO3400A N-MOSFET', 'SOT-23'),
     'R1': ('330 ohm', '0603'), 'R2': ('1k', '0603'), 'R4': ('100k', '0603'), 'R5': ('100k', '0603'),
     'R3': ('1S 68k / 2S 240k / 3S 430k / 4S 680k (only with VBAT)', '0603'),
-    'J1': ('2-pin header 2.54mm (buzzer: + / -)', 'THT'), 'J2': ('2-pin header 2.54mm (battery: + / -, optional)', 'THT'),
+    'BZ1': ('active buzzer 5V, 12 mm dia, 9.5 mm tall, 7.6 mm pin pitch (e.g. TMB12A05)', 'THT'),
+    'J2': ('battery wires soldered directly (+ / -, optional)', 'THT pads'),
     'SW1': ('C&K PCM12SMTR side slide switch (mode)', 'SMD side-actuated'),
-    'LED1': ('3mm LED, bent 90 degrees', 'THT'),
+    'LED1': ('3mm LED, horizontal (legs bent 90 degrees)', 'THT'),
     'TP1': ('test pad 5V', '-'), 'TP2': ('test pad GND', '-'),
 }
 with open('bom.csv', 'w', newline='', encoding='utf-8') as f:

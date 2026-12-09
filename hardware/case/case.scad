@@ -1,31 +1,31 @@
-// FPV C5 Lap Timer — case for carrier board v1.0 (63.4 x 34 mm)
-// Butterfly lid: two doors hinged on the left and right edges (観音開き).
+// FPV C5 Lap Timer — case for carrier board v1.1 (63.4 x 40.4 mm, fills the case)
+// Butterfly lid: two doors hinged inside the left and right wall tops (観音開き).
 // The S3 (left door) and C3 (right door) FPC antennas are taped inside the doors.
+// The board goes in from below (its XIAOs and switch reach into the walls), then the floor closes it.
 //
-// part = "base" | "door_l" | "door_r" | "assembly"
+// part = "base" | "floor" | "door_l" | "door_r" | "assembly"
 //   openscad -D 'part="base"' -o base.stl case.scad
 part = "assembly";
 open_deg = 95;           // door angle for the assembly view (0 = closed; the doors stop at about 97)
 $fn = 48;
 
 // ── parameters ───────────────────────────────────────────────────────────
-BW = 63.4; BD = 34.0; BT = 1.6;   // carrier board
-CLR = 0.3;                        // board-to-wall clearance
-BACK = 6.2;                       // extra room behind the board (USB plugs, antenna cable slack)
+BT = 1.6;                         // board thickness
 WALL = 1.8; FLOOR = 1.8;
 UNDER = 2.2;                      // gap under the board for THT leads
-ABOVE = 11.5;                     // room above the board (S3 Sense stack, SMA nut, U.FL plugs)
+ABOVE = 11.5;                     // room above the board (S3 Sense stack, SMA nut, U.FL plugs, buzzer 9.5)
+USB_OH = 0.6;                     // how far the XIAO's USB-C socket sticks out past its PCB (measure yours)
 DT = 2.4;                         // door thickness
 ANT = [21, 41];                   // FPC antenna pocket (40 x 20 x 0.2 mm antenna + margin)
 ANT_D = 0.5;
 MAG_D = 3.2; MAG_H = 1.6;         // 3 x 1.5 mm neodymium magnets
 PIN_DOOR = 1.95; PIN_CASE = 1.8;  // 1.75 mm filament as the hinge pin
+SCREW = 1.7;                      // M2 self-tapping screw pilot hole (front corner posts)
 KR = DT;                          // knuckle radius (door top flush with knuckle top)
 KL = 8;                           // case knuckle length (front and back)
 KG = 0.4;                         // knuckle gap
 
-IX = BW + 2*CLR;                  // inner size
-IY = BD + 2*CLR + BACK;
+IX = 64.0; IY = 40.8;             // inner size
 BZ = FLOOR + UNDER;               // board bottom
 BTOP = BZ + BT;                   // board top
 ZR = BTOP + ABOVE;                // rim height = hinge axis height
@@ -33,60 +33,108 @@ OY0 = -WALL; OY1 = IY + WALL;     // outer y range
 AX = WALL - KR - KG;              // hinge axis x = -AX: inside the side wall top (hidden hinge)
 BI = -AX + KR + KG + 0.8;         // inner extent of the thickened wall band that holds the hinge
 
-// board coordinates (origin back-left of the board, y to the front) -> case
-function bx(x) = CLR + x;
-function by(y) = BACK + CLR + y;
+// board coordinates (gen_pcb.py: x from the board's left edge, y = 0 at the XIAOs' USB end) -> case
+XY0 = -WALL + USB_OH;             // the XIAOs' USB end: socket face flush with the back face
+function bx(x) = x + (IX - 63.4)/2;
+function by(y) = y + XY0;
+XIAO_X = [2.0, 22.8, 43.6];       // module left edges on the board
+SW_X = 50.0; LED_X = 57.0; SMA_X = 10.9;
+POST = [[0, 3.6], [IX - 3.3, IX]];  // front corner screw posts (x ranges), from y POST_Y to the front wall
+POST_Y = by(38.3) + 0.3;
 
-// ── base ─────────────────────────────────────────────────────────────────
+// ── base (walls, hinge, open bottom) ─────────────────────────────────────
 module rbox(p, s, r = 1.5) translate(p) hull() for (x = [r, s[0]-r], y = [r, s[1]-r]) translate([x, y, 0]) cylinder(r = r, h = s[2]);
 
 module base() {
     difference() {
-        intersection() {
-            union() {
-                rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR]);
-                for (s = [0, 1]) case_knuckles(s);
+        union() {
+            difference() {
+                intersection() {
+                    union() {
+                        rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR]);
+                        for (s = [0, 1]) case_knuckles(s);
+                    }
+                    rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR + DT]);
+                }
+                translate([0, 0, -1]) cube([IX, IY, ZR + 2]);          // cavity, open at the bottom
             }
-            rbox([-WALL, -WALL, 0], [IX + 2*WALL, IY + 2*WALL, ZR + DT]);
+            // front corner posts for the floor screws (the board has notches for them)
+            for (p = POST) translate([p[0], POST_Y, FLOOR]) post(p[1] - p[0], p[0] > 1);
+            // board stops: ribs the board is pushed up against (left/right walls, front wall)
+            for (x = [0, IX - 0.9]) translate([x, 1.0, BTOP]) cube([0.9, POST_Y - 1.5, 1.0]);
+            for (x0 = [5.0, 28.0]) translate([x0, IY - 0.6, BTOP]) cube([10, 0.6, 1.0]);
+            magnet_boss(true); magnet_boss(false);
         }
-        // cavity
-        translate([0, 0, FLOOR]) cube([IX, IY, ZR]);
-        // USB-C openings for the three XIAOs (plug overmold passes through)
-        for (cx = [2.0, 22.8, 43.6]) translate([bx(cx + 8.9), -WALL - 1, BTOP + 2.6]) rotate([-90, 0, 0])
-            hull() for (x = [-5.0, 5.0]) translate([x, 0, 0]) cylinder(r = 3.6, h = WALL + 2);
-        // front: C5 SMA bulkhead
-        translate([bx(10.9), IY - 1, BTOP + 6.0]) rotate([-90, 0, 0]) cylinder(d = 6.6, h = WALL + 2);
-        // front: mode switch lever
-        translate([bx(50.0) - 3.0, IY - 1, BTOP - 0.2]) cube([6.0, WALL + 2, 2.6]);
-        // front: 3 mm LED
-        translate([bx(57.4), IY - 1, 0]) rotate([-90, 0, 0]) hull() for (z = [BTOP + 2.0, BTOP + 4.0]) translate([0, -z, 0]) cylinder(d = 3.4, h = WALL + 2);
-        // left: wire slot for the buzzer (J1) and battery (J2)
-        translate([-WALL - 1, by(23.0), BTOP + 0.6]) cube([WALL + 2, 9.0, 3.4]);
+        // back: windows for the XIAOs' USB ends (sockets flush with the back face), open at the bottom
+        for (i = [0:2]) translate([bx(XIAO_X[i]) - 0.3, -WALL - 1, -1]) cube([18.4, WALL + 1.01, BTOP + (i == 1 ? 5.6 : 4.8) + 1]);
+        // groove for the floor's back lip
+        translate([-0.01, -0.8, 0.4]) cube([IX + 0.02, 0.81, 1.2]);
+        // front: switch tab slot and LED slot (open at the bottom), SMA bulkhead hole
+        translate([bx(45.3) - 0.2, IY - 0.01, -1]) cube([9.8, WALL + 1, BTOP + 2.2 + 1]);
+        translate([bx(LED_X), IY - 0.01, 0]) rotate([-90, 0, 0]) hull() {
+            translate([0, -(BTOP + 3.5), 0]) cylinder(d = 3.4, h = WALL + 1);
+            translate([-1.7, 1, 0]) cube([3.4, 0.1, WALL + 1]);
+        }
+        translate([bx(SMA_X), IY - 1, BTOP + 6.0]) rotate([-90, 0, 0]) cylinder(d = 6.6, h = WALL + 2);
+        // left: battery wire hole (J2)
+        translate([-WALL - 1, by(29.5), BTOP + 2.5]) rotate([0, 90, 0]) hull() for (dy = [-2, 2]) translate([0, dy, 0]) cylinder(d = 3.0, h = WALL + 2);
+        // right: buzzer sound slots
+        for (i = [0:4]) translate([IX - 1, by(25.0) + i * 2.2, BTOP + 0.4]) cube([WALL + 2, 1.2, 2.4]);
         // finger notch at the front centre
         translate([IX/2, IY + WALL + 1, ZR]) rotate([90, 0, 0]) cylinder(r = 4, h = WALL + 2);
         // pin holes through the case knuckles
         for (s = [0, 1]) translate([s ? IX + AX : -AX, OY0 - 1, ZR]) rotate([-90, 0, 0]) cylinder(d = PIN_CASE, h = IY + 2*WALL + 2);
         // trough the door knuckle turns in
         for (s = [0, 1]) translate([s ? IX + AX : -AX, OY0 + KL, ZR]) rotate([-90, 0, 0]) cylinder(r = KR + KG, h = OY1 - OY0 - 2*KL);
+        // screw pilot holes in the posts
+        for (p = POST) translate([(p[0] + p[1])/2, (POST_Y + IY)/2, -1]) cylinder(d = SCREW, h = FLOOR + 10);
     }
-    // board ledges (left/right/front) and back posts
-    for (x = [0, IX - 1.4]) translate([x, by(0), FLOOR]) cube([1.4, BD + CLR, UNDER]);
-    translate([0, IY - 1.4, FLOOR]) cube([IX, 1.4, UNDER]);
-    for (x = [6, IX/2 - 2, IX - 10]) translate([x, by(0) - 0.3, FLOOR]) cube([4, 1.6, UNDER]);
-    // snap bumps that hold the board down (left/right walls)
-    for (x = [0, IX], y = [by(6), by(BD - 6)]) translate([x, y, BTOP + 0.55]) rotate([-90, 0, 0])
-        cylinder(r = 0.45, h = 6, center = true, $fn = 16);
-    // magnet bosses at the front and back centre
-    for (y = [0, IY - 4.5]) magnet_boss(y);
 }
 
-module magnet_boss(y) {
+// a post from the floor up into the hinge band; the corner facing the board is rounded
+module post(w, right) {
+    d = IY - POST_Y;
+    hull() for (x = [0, w], y = [0, d]) {
+        inner = (right ? x == 0 : x == w) && y == 0;
+        translate([x + (inner ? (right ? 1 : -1) : 0), y + (inner ? 1 : 0), 0]) cylinder(r = inner ? 1 : 0.01, h = ZR - FLOOR - 1, $fn = 24);
+    }
+}
+
+module magnet_boss(back) {
+    y = back ? 0 : IY - 4.5;
+    yw = back ? 0 : IY - 0.01;
+    zw = back ? BTOP + 5.8 : ZR - 8.5;   // the back one stays clear of the S3 Sense board
     difference() {
         hull() {
-            translate([IX/2 - 6, y, ZR - 4]) cube([12, 4.5, 4]);
-            translate([IX/2 - 6, y == 0 ? 0 : IY - 0.01, ZR - 8.5]) cube([12, 0.01, 4]);
+            translate([IX/2 - 6, y, ZR - (back ? 3 : 4)]) cube([12, 4.5, back ? 3 : 4]);
+            translate([IX/2 - 6, yw, zw]) cube([12, 0.01, ZR - zw]);
         }
         for (s = [-1, 1]) translate([IX/2 + s*2.6, y + 2.25, ZR - MAG_H]) cylinder(d = MAG_D, h = MAG_H + 1);
+    }
+}
+
+// ── floor (screwed to the front posts, hooked into the back wall) ─────────
+module floor_plate() {
+    c = 0.2;
+    difference() {
+        union() {
+            translate([c, c, 0]) cube([IX - 2*c, IY - 2*c, FLOOR]);
+            // back lip into the groove
+            translate([c, -0.6, 0.5]) cube([IX - 2*c, 0.61 + c, 1.0]);
+            // fill the bottom of the back windows (up to just under the XIAOs)
+            for (i = [0:2]) translate([bx(XIAO_X[i]) - 0.1, -WALL, 0]) cube([18.0, WALL + c + 0.01, BTOP - 0.15]);
+            // fill under the switch tab, and under the LED
+            translate([bx(45.3), IY - c - 0.01, 0]) cube([9.4, WALL + c, BZ - 0.1]);
+            translate([bx(LED_X) - 1.5, IY - c - 0.01, 0]) cube([3.0, WALL + c, BTOP + 1.8]);
+            // posts that push the board up against the ribs (clear of THT leads)
+            for (p = [[1.5, 6], [61.9, 6], [21.3, 12], [42.1, 18], [33.0, 21], [18.0, 36.5], [38.0, 38.5], [61.9, 26]])
+                translate([bx(p[0]), by(p[1]), FLOOR - 0.01]) cylinder(d = 2.6, h = UNDER + 0.01);
+        }
+        // countersunk screw holes
+        for (p = POST) translate([(p[0] + p[1])/2, (POST_Y + IY)/2, -0.01]) {
+            cylinder(d = 2.3, h = FLOOR + 1);
+            cylinder(d1 = 4.2, d2 = 2.3, h = 1.0);
+        }
     }
 }
 
@@ -135,25 +183,38 @@ module door_r_at() translate([IX + AX, 0, ZR]) mirror([1, 0, 0]) children();
 
 // ── board (preview only) ──────────────────────────────────────────────────
 module board() {
-    translate([bx(0), by(0), BZ]) {
-        color("#1d6a39") cube([BW, BD, BT]);
-        for (cx = [2.0, 22.8, 43.6]) translate([cx, 0, BT]) {
-            color("#1f3d8f") cube([17.8, 21, 1.0]);
-            color("#c9ccd1") translate([4.4, -1.0, 1.0]) cube([9, 7.5, 3.2]);
+    translate([bx(0), 0, BZ]) {
+        color("#1d6a39") difference() {
+            union() {
+                translate([0, by(1.4), 0]) cube([63.4, 40.4, BT]);
+                translate([45.3, by(41.8) - 0.01, 0]) cube([9.4, 1.5, BT]);
+            }
+            translate([-1, by(38.3), -1]) cube([3.6 + 1, 10, BT + 2]);
+            translate([60.1, by(38.3), -1]) cube([10, 10, BT + 2]);
         }
-        color("#2a2a2a") translate([22.8, 0, BT + 3.4]) cube([17.8, 21, 2.6]);
-        for (x = [23.4, 40.4]) color("#2b4fa8") translate([x, 28.9, BT]) cylinder(d = 6.3, h = 5.6);
-        color("#d4af37") translate([10.9, BD + CLR, BT + 6]) rotate([90, 0, 0]) { cylinder(d = 6.35, h = 6); cylinder(d = 9.2, h = 1.8, $fn = 6); }
-        color("#d4af37") translate([10.9, BD + CLR + WALL, BT + 6]) rotate([-90, 0, 0]) cylinder(d = 6.35, h = 8);
+        for (cx = XIAO_X) translate([cx, by(0), BT]) {
+            color("#1f3d8f") cube([17.8, 21, 1.0]);
+            color("#c9ccd1") translate([4.4, -USB_OH, 1.0]) cube([9, 7.5, 3.2]);
+        }
+        color("#2a2a2a") translate([22.8, by(0), BT + 3.4]) cube([17.8, 21, 1.0]);
+        for (x = [23.4, 40.4]) color("#2b4fa8") translate([x, by(28.9), BT]) cylinder(d = 6.3, h = 5.6);
+        color("#222") translate([52.0, by(28.5), BT]) cylinder(d = 12, h = 9.5);
+        color("#c9ccd1") translate([SW_X - 3.35, by(41.15) - 1, BT]) cube([6.7, 2.6, 1.4]);
+        color("#555") translate([SW_X - 1.4, by(41.15) + 1.6, BT + 0.2]) cube([1.3, 1.55, 1.0]);
+        color("#3fbf4a") translate([LED_X, by(38.5), BT + 3.5]) rotate([-90, 0, 0]) { cylinder(d = 3, h = 3.8); translate([0, 0, 3.8]) sphere(d = 3); }
+        color("#d4af37") translate([SMA_X, IY, BT + 6]) rotate([90, 0, 0]) { cylinder(d = 6.35, h = 6); cylinder(d = 9.2, h = 1.8, $fn = 6); }
+        color("#d4af37") translate([SMA_X, IY + WALL, BT + 6]) rotate([-90, 0, 0]) cylinder(d = 6.35, h = 8);
     }
 }
 module antenna() color("#c8a34a", 0.9) translate([AX + (IX/2 - 20)/2, (IY - 40)/2, -0.3]) cube([20, 40, 0.2]);
 
 if (part == "base") base();
+else if (part == "floor") floor_plate();
 else if (part == "door_l") rotate([180, 0, 0]) door();          // print outer face down
 else if (part == "door_r") rotate([180, 0, 0]) mirror([1, 0, 0]) door();
 else {
     color("#3a3f47") base();
+    color("#5a606a") floor_plate();
     board();
     door_l_at() rotate([0, -open_deg, 0]) { color("#e8743b") door(); antenna(); }
     door_r_at() rotate([0, -open_deg, 0]) { color("#e8743b") door(); antenna(); }

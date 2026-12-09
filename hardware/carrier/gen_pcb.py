@@ -2,13 +2,19 @@
 # Run with KiCad 7's Python:  python3 gen_pcb.py  (then route.sh routes and exports it).
 # Units: mm. Board coordinates: origin at the back-left corner, x to the right,
 # y toward the front (the SMA / switch / LED side). OX/OY shift it onto the sheet.
+# y = 0 is the XIAOs' USB end; they overhang the board's back edge (Y0) so that their
+# USB-C sockets come out flush with the case's back wall. The board fills the case.
 import os, pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'carrier.kicad_pcb')
 LIB = '/usr/share/kicad/footprints'
 OX, OY = 100.0, 100.0
-W, H = 63.4, 34.0
+W = 63.4
+Y0, Y1 = 1.4, 41.8                       # board back / front edge
+H = Y1
+TAB = (45.3, 54.7, 43.3)                 # switch tab: x from, x to, front edge (goes into the front wall)
+NOTCH_L, NOTCH_R, NOTCH_Y = 3.6, 60.1, 38.3  # front corner notches for the case's screw posts
 MM = pcbnew.FromMM
 def P(x, y): return pcbnew.VECTOR2I(MM(OX + x), MM(OY + y))
 
@@ -37,9 +43,13 @@ def edge_arc(cx, cy, sx, sy, deg):
     s = pcbnew.PCB_SHAPE(b); s.SetShape(pcbnew.SHAPE_T_ARC); s.SetLayer(pcbnew.Edge_Cuts)
     s.SetCenter(P(cx, cy)); s.SetStart(P(sx, sy)); s.SetArcAngleAndEnd(pcbnew.EDA_ANGLE(deg, pcbnew.DEGREES_T), True)
     s.SetWidth(MM(0.1)); b.Add(s)
-edge_line(R, 0, W - R, 0); edge_line(W, R, W, H - R); edge_line(W - R, H, R, H); edge_line(0, H - R, 0, R)
-edge_arc(W - R, R, W - R, 0, 90); edge_arc(W - R, H - R, W, H - R, 90)
-edge_arc(R, H - R, R, H, 90); edge_arc(R, R, 0, R, 90)
+OUTLINE = [(R, Y0), (W - R, Y0), (W, Y0 + R), (W, NOTCH_Y), (NOTCH_R, NOTCH_Y), (NOTCH_R, Y1),
+           (TAB[1], Y1), (TAB[1], TAB[2]), (TAB[0], TAB[2]), (TAB[0], Y1), (NOTCH_L, Y1), (NOTCH_L, NOTCH_Y),
+           (0, NOTCH_Y), (0, Y0 + R)]
+for (x1, y1), (x2, y2) in zip(OUTLINE, OUTLINE[1:] + OUTLINE[:1]):
+    if (x1, y1) == (W - R, Y0) or (x1, y1) == (0, Y0 + R): continue
+    edge_line(x1, y1, x2, y2)
+edge_arc(W - R, Y0 + R, W - R, Y0, 90); edge_arc(R, Y0 + R, 0, Y0 + R, 90)
 
 # ── footprints ─────────────────────────────────────────────────────────────
 def lib(libname, fpname, ref, value, x, y, rot=0, pads=None):
@@ -101,8 +111,8 @@ lib('Diode_SMD', 'D_SMA', 'D2', 'SS14', 35.2, 23.6, 180, {'1': '+5V_C3', '2': 'V
 lib('Capacitor_SMD', 'CP_Elec_6.3x5.4', 'C1', '100uF 10V', 23.4, 28.9, 180, {'1': '+5V_C5', '2': 'GND'})
 lib('Capacitor_SMD', 'CP_Elec_6.3x5.4', 'C2', '100uF 10V', 40.4, 28.9, 0, {'1': '+5V_C3', '2': 'GND'})
 lib('Capacitor_SMD', 'C_0805_2012Metric_Pad1.18x1.45mm_HandSolder', 'C4', '10uF', 31.7, 27.4, 270, {'1': 'VBUS', '2': 'GND'})
-# buzzer driver (under the SMA: parts here must stay under 2 mm)
-lib('Connector_PinHeader_2.54mm', 'PinHeader_1x02_P2.54mm_Vertical', 'J1', 'BUZZER', 3.0, 24.5, 90, {'1': '+5V_C5', '2': 'BZ_N'})
+# buzzer: 12 mm active 5 V buzzer on the board (right), low-side switched by Q1 (left)
+lib('Buzzer_Beeper', 'Buzzer_12x9.5RM7.6', 'BZ1', 'BUZZER 5V', 48.2, 28.5, 0, {'1': '+5V_C3', '2': 'BZ_N'})
 lib('Package_TO_SOT_SMD', 'SOT-23', 'Q1', 'AO3400A', 9.4, 24.8, 180, {'1': 'GATE', '2': 'GND', '3': 'BZ_N'})
 lib('Resistor_SMD', 'R_0603_1608Metric_Pad0.98x0.95mm_HandSolder', 'R2', '1k', 13.1, 24.0, 180, {'1': 'BUZ', '2': 'GATE'})
 lib('Resistor_SMD', 'R_0603_1608Metric_Pad0.98x0.95mm_HandSolder', 'R5', '100k', 13.1, 25.9, 0, {'1': 'GATE', '2': 'GND'})
@@ -115,9 +125,11 @@ lib('Capacitor_SMD', 'C_0603_1608Metric_Pad1.08x0.95mm_HandSolder', 'C3', '0.1uF
 lib('TestPoint', 'TestPoint_THTPad_D1.5mm_Drill0.7mm', 'TP1', '5V', 8.6, 31.6, 0, {'1': '+5V_C5'})
 lib('TestPoint', 'TestPoint_THTPad_D1.5mm_Drill0.7mm', 'TP2', 'GND', 11.6, 31.6, 0, {'1': 'GND'})
 # mode switch (D1 to GND), side lever through the front wall; LED on D0
-lib('Button_Switch_SMD', 'SW_SPDT_PCM12', 'SW1', 'MODE', 50.0, 31.8, 0, {'1': 'GND', '2': 'MODE'})
-lib('Resistor_SMD', 'R_0603_1608Metric_Pad0.98x0.95mm_HandSolder', 'R1', '330', 56.2, 24.6, 0, {'1': 'LED', '2': 'LED_A'})
-lib('LED_THT', 'LED_D3.0mm_Horizontal_O1.27mm_Z2.0mm', 'LED1', 'LED 3mm', 57.4, 28.0, 0, {'1': 'GND', '2': 'LED_A'})
+# SW1 sits on the board's front tab; its lever comes out 0.5 mm past the case's front face.
+lib('Button_Switch_SMD', 'SW_SPDT_PCM12', 'SW1', 'MODE', 50.0, 41.15, 0, {'1': 'GND', '2': 'MODE'})
+lib('Resistor_SMD', 'R_0603_1608Metric_Pad0.98x0.95mm_HandSolder', 'R1', '330', 60.5, 33.3, 0, {'1': 'LED', '2': 'LED_A'})
+# LED dome flush with the case's front face
+lib('LED_THT', 'LED_D3.0mm_Horizontal_O1.27mm_Z2.0mm', 'LED1', 'LED 3mm', 55.73, 37.23, 0, {'1': 'GND', '2': 'LED_A'})
 
 # ── tracks (hand-routed). F = top, B = bottom; GND goes to the pours ──────────
 F, B = pcbnew.F_Cu, pcbnew.B_Cu
@@ -146,10 +158,11 @@ trk([(26.2, 23.6), (24.5, 21.9), (GAP1, 21.9), (GAP1, 2.88), C5(14)], '+5V_C5', 
 # +5V_C3: D2 cathode -> C2+ ; and along the front of the C3 and up its right side to its 5V pin
 trk([(37.2, 23.6), (37.2, 28.9)], '+5V_C3', PW)
 trk([(37.2, 23.6), (37.2, 21.9), (W - 0.8, 21.9), (W - 0.8, 2.88), C3x(14)], '+5V_C3', PW)
-# buzzer +: C1+ -> bottom along the front edge -> J1 pin 1 (and TP1)
+# TP1 (5V): C1+ -> bottom -> TP1
 trk([(26.8, 29.4), (26.8, 30.7)], '+5V_C5', 0.5); via(26.8, 30.7, '+5V_C5')
-trk([(26.8, 30.7), (26.8, 33.2), (1.0, 33.2), (1.0, 24.5), (3.0, 24.5)], '+5V_C5', 0.5, B)
-trk([(8.6, 33.2), (8.6, 31.6)], '+5V_C5', 0.5, B)
+trk([(26.8, 30.7), (26.8, 33.2), (8.6, 33.2), (8.6, 31.6)], '+5V_C5', 0.5, B)
+# buzzer +: from the +5V_C3 run along the front of the C3
+trk([(48.2, 21.9), (48.2, 28.5)], '+5V_C3', 0.6)
 
 # UART S3 <-> C5 (bottom, across the gap and under the C5)
 trk([S3(4), (24.5, 10.5), (25.8, 11.77)], 'S3_TX_C5'); via(25.8, 11.77, 'S3_TX_C5')
@@ -166,7 +179,7 @@ trk([S3(6), (24.5, 15.58), (25.8, 16.85)], 'BUZ'); via(25.8, 16.85, 'BUZ')
 trk([(25.8, 16.85), (13.8, 16.85), (13.8, 22.6)], 'BUZ', layer=B); via(13.8, 22.6, 'BUZ')
 trk([(13.8, 22.6), (13.975, 24.0)], 'BUZ')
 trk([(12.225, 24.0), (12.225, 25.9)], 'GATE'); trk([(12.225, 25.9), (10.34, 25.75)], 'GATE')
-trk([(8.46, 24.8), (5.54, 24.5)], 'BZ_N', 0.4)
+trk([(8.46, 24.8), (7.0, 24.8), (7.0, 35.5), (55.8, 35.5), (55.8, 28.5)], 'BZ_N', 0.4)
 # VBAT_S: S3 D2 -> bottom -> R3/R4/C3 ; VBAT: J2 -> bottom -> R3
 trk([S3(3), (24.8, 7.96), (26.3, 6.7)], 'VBAT_S'); via(26.3, 6.7, 'VBAT_S')
 trk([(26.3, 6.7), (26.6, 7.0), (26.6, 20.6), (18.6, 20.6)], 'VBAT_S', layer=B); via(18.6, 20.6, 'VBAT_S')
@@ -175,20 +188,23 @@ trk([(15.825, 23.8), (15.0, 22.9), (14.8, 22.6)], 'VBAT'); via(14.8, 22.6, 'VBAT
 trk([(14.8, 22.6), (14.8, 28.0), (4.2, 28.0), (3.0, 29.5)], 'VBAT', layer=B)
 # LED: S3 D0 -> bottom -> R1 ; MODE: S3 D1 -> bottom -> SW1
 trk([S3(1), (26.3, 2.88)], 'LED'); via(26.3, 2.88, 'LED')
-trk([(26.3, 2.88), (28.4, 2.88), (28.4, 29.0), (54.4, 29.0), (54.4, 25.8)], 'LED', layer=B); via(54.4, 25.8, 'LED')
-trk([(54.4, 25.8), (55.325, 24.6)], 'LED')
-trk([(57.075, 24.6), (59.94, 24.6), (59.94, 28.0)], 'LED_A')
+trk([(26.3, 2.88), (28.4, 2.88), (28.4, 33.3), (58.4, 33.3)], 'LED', layer=B); via(58.4, 33.3, 'LED')
+trk([(58.4, 33.3), (59.625, 33.3)], 'LED')
+trk([(61.375, 33.3), (61.375, 35.0), (58.27, 37.23)], 'LED_A')
 trk([S3(2), (26.3, 5.42)], 'MODE'); via(26.3, 5.42, 'MODE')
-trk([(26.3, 5.42), (27.5, 5.42), (27.5, 33.3), (50.4, 33.3)], 'MODE', layer=B); via(50.4, 33.3, 'MODE')
-trk([(50.4, 33.3), (50.75, 31.1)], 'MODE')
+trk([(26.3, 5.42), (27.5, 5.42), (27.5, 37.2), (50.75, 37.2)], 'MODE', layer=B); via(50.75, 37.2, 'MODE')
+trk([(50.75, 37.2), (50.75, 39.72)], 'MODE')
+
+# GND stitching in the S3/C3 gap (the top pour there is cut off by the UART and power runs)
+for y in (8.0, 14.0): via(42.1, y, 'GND')
 
 # reference designators: move the crowded ones, hide the ones a silk label already names
 REF = {'R2': (12.3, 22.9), 'R5': (13.1, 27.0), 'Q1': (9.4, 22.35), 'R3': (19.0, 23.8), 'R4': (19.0, 25.6),
-       'C3': (19.0, 27.2), 'D1': (23.9, 22.7), 'D2': (39.5, 22.7), 'R1': (56.2, 23.2), 'C4': (33.4, 27.4)}
+       'C3': (19.0, 27.2), 'D1': (23.9, 22.7), 'D2': (39.5, 22.7), 'R1': (60.5, 31.9), 'C4': (33.4, 27.4)}
 for fp in b.GetFootprints():
     r = fp.GetReference()
     if r in REF: fp.Reference().SetPosition(P(*REF[r]))
-    if r in ('J1', 'J2', 'TP1', 'TP2', 'SW1', 'LED1'): fp.Reference().SetVisible(False)
+    if r in ('J2', 'TP1', 'TP2', 'SW1', 'LED1', 'BZ1'): fp.Reference().SetVisible(False)
     if r[0] in 'RCDQ' and r not in ('C1', 'C2'): fp.Reference().SetTextAngleDegrees(0)
 
 # ── silkscreen ─────────────────────────────────────────────────────────────
@@ -198,20 +214,20 @@ def silk(x, y, s, size=0.8, layer=pcbnew.F_SilkS, rot=0):
     if rot: t.SetTextAngleDegrees(rot)
     if layer == pcbnew.B_SilkS: t.SetMirrored(True)
     b.Add(t)
-silk(4.27, 22.4, 'BZ+ -', 0.8); silk(4.27, 27.4, 'VBAT+ -', 0.8)
+silk(4.27, 27.4, 'VBAT+ -', 0.8)
 silk(8.6, 29.9, '5V', 0.8); silk(11.6, 29.9, 'GND', 0.8)
-silk(50.0, 28.4, 'MODE', 0.8); silk(61.6, 30.0, 'LED', 0.8, rot=90)
-silk(W / 2, 9.0, 'FPV C5 LAP TIMER  carrier v1.0', 1.2, pcbnew.B_SilkS)
-silk(W / 2, 4.5, 'U1 C5 / U2 S3 Sense / U3 C3  (USB-C to the back)', 0.8, pcbnew.B_SilkS)
+silk(42.0, 40.2, 'MODE', 0.8); silk(62.3, 36.6, 'LED', 0.8, rot=90)
+silk(W / 2, 9.0, 'FPV C5 LAP TIMER  carrier v1.1', 1.2, pcbnew.B_SilkS)
+silk(W / 2, 4.5, 'U1 C5 / U2 S3 Sense / U3 C3  (USB-C flush with the back)', 0.8, pcbnew.B_SilkS)
 silk(W / 2, 24.0, 'R3 (VBAT): 1S 68k  2S 240k  3S 430k  4S 680k', 0.8, pcbnew.B_SilkS)
-silk(W / 2, 26.0, 'SMA area: parts under 2 mm', 0.8, pcbnew.B_SilkS)
+silk(W / 2, 26.0, 'SMA area (front left): parts under 2 mm', 0.8, pcbnew.B_SilkS)
 silk(46.0, 16.0, 'JLCJLCJLCJLC', 0.8, pcbnew.B_SilkS)     # where JLCPCB prints its order number
 
 # ── GND pour on both layers ────────────────────────────────────────────────
 for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
     z = pcbnew.ZONE(b); z.SetLayer(layer); z.SetNet(net('GND'))
     o = z.Outline(); o.NewOutline()
-    for x, y in ((0, 0), (W, 0), (W, H), (0, H)): o.Append(MM(OX + x), MM(OY + y))
+    for x, y in OUTLINE: o.Append(MM(OX + x), MM(OY + y))
     z.SetLocalClearance(MM(0.3)); z.SetMinThickness(MM(0.25))
     z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
     z.SetThermalReliefGap(MM(0.3)); z.SetThermalReliefSpokeWidth(MM(0.4))
