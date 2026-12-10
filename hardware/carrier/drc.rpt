@@ -1,0 +1,92 @@
+** Drc report for carrier.kicad_pcb **
+** Created on 2026-12-09 16:47:47 **
+
+** Found 26 DRC violations **
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; Severity: warning
+    @(131.7000 mm, 110.5000 mm): Footprint Text 'XIAO ESP32S3 Sense' of U2
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(123.4000 mm, 128.9000 mm): Footprint C1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(160.5000 mm, 133.3000 mm): Footprint R1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(111.6000 mm, 131.6000 mm): Footprint TP2
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(103.0000 mm, 129.5000 mm): Footprint J2
+[lib_footprint_issues]: The current configuration does not include the library 'carrier'.
+    Local override; Severity: warning
+    @(102.0000 mm, 100.0000 mm): Footprint U1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(135.2000 mm, 123.6000 mm): Footprint D2
+[lib_footprint_issues]: The current configuration does not include the library 'carrier'.
+    Local override; Severity: warning
+    @(122.8000 mm, 100.0000 mm): Footprint U2
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(108.6000 mm, 131.6000 mm): Footprint TP1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(116.7000 mm, 125.6000 mm): Footprint R4
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(116.7000 mm, 127.4000 mm): Footprint C3
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(116.7000 mm, 123.8000 mm): Footprint R3
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(140.4000 mm, 128.9000 mm): Footprint C2
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(113.1000 mm, 124.0000 mm): Footprint R2
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(131.7000 mm, 127.4000 mm): Footprint C4
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(150.0000 mm, 141.1500 mm): Footprint SW1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(109.4000 mm, 124.8000 mm): Footprint Q1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(128.2000 mm, 123.6000 mm): Footprint D1
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(113.1000 mm, 125.9000 mm): Footprint R5
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(155.7300 mm, 137.2300 mm): Footprint LED1
+[lib_footprint_issues]: The current configuration does not include the library 'carrier'.
+    Local override; Severity: warning
+    @(143.6000 mm, 100.0000 mm): Footprint U3
+[lib_footprint_issues]: The current configuration does not include the library ''.
+    Local override; Severity: warning
+    @(148.2000 mm, 128.5000 mm): Footprint BZ1
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(154.7000 mm, 143.3000 mm): Line on Edge.Cuts
+    @(148.6000 mm, 142.8800 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(154.7000 mm, 143.3000 mm): Line on Edge.Cuts
+    @(149.9000 mm, 144.1700 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(160.1000 mm, 141.2000 mm): Line on Edge.Cuts
+    @(155.4400 mm, 138.4400 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(160.1000 mm, 141.2000 mm): Line on Edge.Cuts
+    @(158.5600 mm, 138.4400 mm): Line on F.Silkscreen
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

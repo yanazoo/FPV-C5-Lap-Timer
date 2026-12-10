@@ -1,0 +1,22 @@
+Ref,Part,Package,Footprint
+BZ1,"active buzzer 5V, 12 mm dia, 9.5 mm tall, 7.6 mm pin pitch (e.g. TMB12A05)",THT,Buzzer_12x9.5RM7.6
+C1,100uF 10V+ aluminium electrolytic,SMD 6.3x5.4mm,CP_Elec_6.3x5.4
+C2,100uF 10V+ aluminium electrolytic,SMD 6.3x5.4mm,CP_Elec_6.3x5.4
+C3,0.1uF ceramic,0603,C_0603_1608Metric_Pad1.08x0.95mm_HandSolder
+C4,10uF 10V+ ceramic,0805,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder
+D1,SS14 Schottky 1A 40V,SMA (DO-214AC),D_SMA
+D2,SS14 Schottky 1A 40V,SMA (DO-214AC),D_SMA
+J2,"battery wires soldered directly (+ / -, optional)",THT pads,PinHeader_1x02_P2.54mm_Vertical
+LED1,"3mm LED, horizontal (legs bent 90 degrees)",THT,LED_D3.0mm_Horizontal_O1.27mm_Z2.0mm
+Q1,AO3400A N-MOSFET,SOT-23,SOT-23
+R1,330 ohm,0603,R_0603_1608Metric_Pad0.98x0.95mm_HandSolder
+R2,1k,0603,R_0603_1608Metric_Pad0.98x0.95mm_HandSolder
+R3,1S 68k / 2S 240k / 3S 430k / 4S 680k (only with VBAT),0603,R_0603_1608Metric_Pad0.98x0.95mm_HandSolder
+R4,100k,0603,R_0603_1608Metric_Pad0.98x0.95mm_HandSolder
+R5,100k,0603,R_0603_1608Metric_Pad0.98x0.95mm_HandSolder
+SW1,C&K PCM12SMTR side slide switch (mode),SMD side-actuated,SW_SPDT_PCM12
+TP1,test pad 5V,-,TestPoint_THTPad_D1.5mm_Drill0.7mm
+TP2,test pad GND,-,TestPoint_THTPad_D1.5mm_Drill0.7mm
+U1,Seeed XIAO ESP32C5,"castellated, solder flat",carrier:XIAO-SMD-EdgePads
+U2,Seeed XIAO ESP32S3 Sense,"castellated, solder flat",carrier:XIAO-SMD-EdgePads
+U3,Seeed XIAO ESP32C3,"castellated, solder flat",carrier:XIAO-SMD-EdgePads
