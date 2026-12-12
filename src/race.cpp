@@ -582,13 +582,21 @@ void raceDirectorSwitch(uint8_t state) {
     if (elrsRdSwitch == 1) {   // push
         if (!v) return;
         uint32_t now = millis();
-        if (rdPressed && now - rdLastPressAt < RD_PRESS_MS) return;
+        if (rdPressed && now - rdLastPressAt < RD_PRESS_MS) {
+            Serial.println("[RD] switch on again within 1.5 s: same press, ignored");
+            return;
+        }
         rdPressed = true;
         rdLastPressAt = now;
         rdPending = 1;
         return;
     }
-    if (v == rdLastState) return;   // toggle
+    if (v == rdLastState) {   // toggle
+        // Logged: a flip the other way that never arrived shows up here
+        // (the switch has to go back and forth again).
+        Serial.printf("[RD] switch %s again: no change, ignored\n", v ? "on" : "off");
+        return;
+    }
     rdLastState = v;
     rdPending = v;
 }
