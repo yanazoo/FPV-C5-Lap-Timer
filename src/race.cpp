@@ -468,6 +468,11 @@ void sendC5Status() {
         el["rdFilter"] = rd.filter;
         el["rdIgn"]    = rd.ignored;
         el["rxLost"]   = rd.uartLost;
+        el["rdN"]      = rd.heard;
+        if (rd.heard) {
+            el["rdAgo"] = rd.heardAgoMs / 1000;
+            el["rdOn"]  = rd.heardOn;
+        }
     }
     pilotLinkToJson(el, d["links"].to<JsonArray>(), d["cand"].to<JsonArray>());
     // The race as the timer sees it, once a second: a browser that missed a

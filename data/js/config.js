@@ -425,9 +425,14 @@ function renderC5Status(){
     h+='<div class="kv"><span>RDスイッチ受信</span><b style="color:'+(e.rdFilter&&!bad?'var(--ok)':'var(--warn)')+'">'
       +(e.rdFilter?'フィルター有効':'フィルター無効（ブリッジを更新）')
       +(e.rdIgn?' / 無視 '+e.rdIgn+' 回':'')+(e.rxLost?' / 受信あふれ '+e.rxLost+' 回':'')+'</b></div>';
+    // Each switch frame that reached the timer: flip the switch and watch
+    // this count go up (it doesn't: the frame was lost on the way).
+    h+='<div class="kv"><span>RDスイッチ信号</span><b>'+(e.rdN?'受信 '+e.rdN+' 回（最後 '+(e.rdOn?'ON':'OFF')+'・'+rdAgoText(e.rdAgo)+'）':'まだ受信なし')+'</b></div>';
   }
   el.innerHTML=h;
 }
+
+function rdAgoText(s){s=s||0;return s<60?s+' 秒前':s<3600?Math.floor(s/60)+' 分前':Math.floor(s/3600)+' 時間前';}
 
 // ── Buzzer, notification LED and battery ────────────────────────────────
 // Each event: its bit in evBuz / evLed (the firmware's), and what it does.

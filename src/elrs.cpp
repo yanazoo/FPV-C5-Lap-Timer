@@ -42,6 +42,11 @@ uint32_t uartRxLostLogged = 0;
 // Switch frames dropped because the bridge doesn't filter for the RD and
 // was on a pilot's UID (OSD going out) when the frame came.
 volatile uint32_t rdIgnored = 0;
+// Every switch frame that reached the timer (taken or not), its time and
+// state: at a meeting, flip the switch and see if the timer heard it.
+volatile uint32_t rdHeard = 0;
+volatile uint32_t rdHeardAt = 0;
+volatile uint8_t  rdHeardState = 0;
 uint32_t rdIgnoredLogged = 0;
 uint32_t rdIgnoredLogAt = 0;
 
@@ -327,6 +332,9 @@ void onFrame() {
         const uint8_t* p = parser.payload();
         pilotVtxReport(p, autoassign::vtxConfigMhz(p[6], p[7]));
     } else if (parser.function() == msp::kElrsBackpackSetRecordingState && parser.size() >= 1) {
+        rdHeardState = parser.payload()[0] ? 1 : 0;
+        rdHeardAt = millis();
+        rdHeard = rdHeard + 1;
         // A filtering bridge passes on only the RD's frames. An older one
         // passes on everything it hears: then only while it is on the RD's
         // UID, since on a pilot's UID it would hear that pilot's DVR switch.
@@ -630,6 +638,10 @@ ElrsRdDiag elrsRdDiag() {
     d.filter = bridgeFilter;
     d.ignored = rdIgnored;
     d.uartLost = uartRxLost;
+    uint32_t at = rdHeardAt;   // before millis(): never "in the future"
+    d.heard = rdHeard;
+    d.heardAgoMs = d.heard ? millis() - at : 0;
+    d.heardOn = rdHeardState != 0;
     return d;
 }
 

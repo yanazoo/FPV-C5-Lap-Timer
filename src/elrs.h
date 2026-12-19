@@ -24,6 +24,9 @@ struct ElrsRdDiag {
     bool     filter;
     uint32_t ignored;
     uint32_t uartLost;
+    uint32_t heard;        // switch frames that reached the timer
+    uint32_t heardAgoMs;   // the last one, ms ago (heard > 0)
+    bool     heardOn;      // its state
 };
 ElrsRdDiag elrsRdDiag();
 
