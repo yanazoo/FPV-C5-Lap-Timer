@@ -17,6 +17,19 @@ struct ElrsStatus {
     uint32_t bytesSent;
 };
 
+// The race director's switch path: does the bridge filter for the RD (it
+// passes on only the RD's frames), switch frames dropped because it didn't
+// and was on a pilot's UID, and UART receive buffer overflows.
+struct ElrsRdDiag {
+    bool     filter;
+    uint32_t ignored;
+    uint32_t uartLost;
+    uint32_t heard;        // switch frames that reached the timer
+    uint32_t heardAgoMs;   // the last one, ms ago (heard > 0)
+    bool     heardOn;      // its state
+};
+ElrsRdDiag elrsRdDiag();
+
 void elrsBegin();
 // Roster, active slots or ELRS settings changed: recompute recipients.
 void elrsConfigChanged();
