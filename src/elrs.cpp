@@ -10,6 +10,7 @@
 #include "race.h"
 #include "pilot_link.h"
 #include "auto_assign.h"
+#include "event_log.h"
 
 namespace {
 
@@ -31,6 +32,18 @@ QueueHandle_t evQ;
 WiFiClient    client;
 msp::Parser   parser;
 bool          uartOpen = false;
+void          readUart();   // below: the bridge's frames from the UART buffer
+
+// Diagnostics for the race director's switch (status and the log tab).
+// Bytes from the UART bridge lost because its receive buffer was full (the
+// UART's event task counts them): a switch frame among them is gone.
+volatile uint32_t uartRxLost = 0;
+uint32_t uartRxLostLogged = 0;
+// Switch frames dropped because the bridge doesn't filter for the RD and
+// was on a pilot's UID (OSD going out) when the frame came.
+volatile uint32_t rdIgnored = 0;
+uint32_t rdIgnoredLogged = 0;
+uint32_t rdIgnoredLogAt = 0;
 
 // Snapshot of the settings the task works with (copied under gLock).
 bool     enabled = false;
@@ -140,9 +153,16 @@ struct TransportOut : osd::Output {
     }
     // One recipient's burst: send it, and let the bridge switch UID (it
     // re-inits ESP-NOW on a new UID) before the next one arrives.
+    // The bridge's frames are read during the wait: with every pilot on
+    // OSD (a race meeting), a round of bursts is over 100 ms, and the race
+    // director's switch must not sit in (or overflow) the UART buffer.
     void burstDone() override {
         flush();
-        vTaskDelay(pdMS_TO_TICKS(15));
+        uint32_t t0 = millis();
+        do {
+            readUart();
+            vTaskDelay(pdMS_TO_TICKS(3));
+        } while (millis() - t0 < 15);
     }
 };
 
@@ -292,8 +312,9 @@ void onFrame() {
         snprintf(st.version, sizeof st.version, "%u.%u", parser.payload()[0], parser.payload()[1]);
         portEXIT_CRITICAL(&stMux);
     } else if (parser.function() == msp::kBridgeSetListen) {
-        bridgeFilter = parser.size() >= 1 && parser.payload()[0] == 1;
-        Serial.printf("[ELRS] bridge listen filter %s\n", bridgeFilter ? "on" : "off");
+        bool on = parser.size() >= 1 && parser.payload()[0] == 1;
+        if (on != bridgeFilter) Serial.printf("[ELRS] bridge listen filter %s\n", on ? "on" : "off");
+        bridgeFilter = on;
     } else if (parser.function() == msp::kBridgeLinkWatch) {
         bool on = parser.size() >= 1 && parser.payload()[0] == 1;
         if (on != bridgeLinkWatch) Serial.printf("[ELRS] bridge link watch %s\n", on ? "on" : "off");
@@ -310,6 +331,36 @@ void onFrame() {
         // passes on everything it hears: then only while it is on the RD's
         // UID, since on a pilot's UID it would hear that pilot's DVR switch.
         if (rdValid && (bridgeFilter || rdListening)) raceDirectorSwitch(parser.payload()[0]);
+        else if (rdValid) rdIgnored = rdIgnored + 1;   // see noteRdTrouble()
+    }
+}
+
+void readUart() {
+    if (!uartOpen || transport != 1) return;
+    while (Serial2.available())
+        if (parser.feed((uint8_t)Serial2.read())) onFrame();
+}
+
+// What went wrong for the switch, to the serial log and the log tab (at
+// most once every 10 s each).
+void noteRdTrouble(uint32_t now) {
+    uint32_t lost = uartRxLost;
+    if (lost != uartRxLostLogged) {
+        uartRxLostLogged = lost;
+        Serial.printf("[ELRS] UART receive buffer full %lu time(s): frames from the bridge lost\n", (unsigned long)lost);
+        char d[48];
+        snprintf(d, sizeof d, "ブリッジ受信あふれ %lu回", (unsigned long)lost);
+        logEvent(LOG_S3, LOG_WARN, d);
+    }
+    uint32_t ign = rdIgnored;
+    if (ign != rdIgnoredLogged && now - rdIgnoredLogAt >= 10000) {
+        rdIgnoredLogged = ign;
+        rdIgnoredLogAt = now;
+        Serial.printf("[RD] %lu switch frame(s) ignored: the bridge doesn't filter for the RD "
+                      "and was on a pilot's UID (update the bridge)\n", (unsigned long)ign);
+        char d[48];
+        snprintf(d, sizeof d, "RDスイッチ無視 %lu回 ブリッジ要更新", (unsigned long)ign);
+        logEvent(LOG_S3, LOG_WARN, d);
     }
 }
 
@@ -398,7 +449,12 @@ void serviceTransport(uint32_t now) {
     if (transport == 1) {   // UART straight to the netpack ESP-NOW bridge
         if (client.connected()) client.stop();
         if (!uartOpen) {
-            Serial2.setRxBufferSize(1024);
+            // 4 KB: ~0.35 s of the bridge at full rate (1 KB overflowed
+            // while the web server kept this task waiting at a meeting).
+            Serial2.setRxBufferSize(4096);
+            Serial2.onReceiveError([](hardwareSerial_error_t e) {
+                if (e == UART_BUFFER_FULL_ERROR || e == UART_FIFO_OVF_ERROR) uartRxLost = uartRxLost + 1;
+            });
             Serial2.begin(ELRS_UART_BAUD, SERIAL_8N1, ELRS_UART_RX_PIN, ELRS_UART_TX_PIN);
             uartOpen = true;
         }
@@ -412,8 +468,8 @@ void serviceTransport(uint32_t now) {
             watchTries = 0;
             out.len = 0;
         }
-        while (Serial2.available())
-            if (parser.feed((uint8_t)Serial2.read())) onFrame();
+        readUart();
+        noteRdTrouble(now);
         return;
     }
     if (uartMode) {   // switched over from the UART bridge: park it now
@@ -569,6 +625,14 @@ void elrsLapEdit(int slot, int laps, int position, uint32_t bestMs, bool finishe
 
 // The answer's time first, then the clock: from another task, an answer
 // that came in between would otherwise be "in the future" (a huge age).
+ElrsRdDiag elrsRdDiag() {
+    ElrsRdDiag d;
+    d.filter = bridgeFilter;
+    d.ignored = rdIgnored;
+    d.uartLost = uartRxLost;
+    return d;
+}
+
 bool elrsLinkWatch() {
     uint32_t at = watchAckAt;
     return enabled && bridgeLinkWatch && millis() - at < WATCH_ACK_MS;

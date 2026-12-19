@@ -418,6 +418,14 @@ function renderC5Status(){
   var e=c.elrs||{};
   h+='<div class="kv" style="margin-top:6px"><span>ELRS netpack</span><b style="color:'+(!e.enabled?'var(--muted)':(e.connected?'var(--ok)':'var(--err)'))+'">'
     +(!e.enabled?'無効':(e.connected?'接続中 '+netpackLink(e.peer)+(e.version?' (v'+esc(e.version)+')':''):'未接続'))+'</b></div>';
+  // The race director's switch path: the bridge filtering for the RD
+  // (v2.3 and later), switch frames dropped without it, UART overflows.
+  if(e.enabled&&e.connected&&e.rdFilter!=null){
+    var bad=(e.rdIgn||0)+(e.rxLost||0);
+    h+='<div class="kv"><span>RDスイッチ受信</span><b style="color:'+(e.rdFilter&&!bad?'var(--ok)':'var(--warn)')+'">'
+      +(e.rdFilter?'フィルター有効':'フィルター無効（ブリッジを更新）')
+      +(e.rdIgn?' / 無視 '+e.rdIgn+' 回':'')+(e.rxLost?' / 受信あふれ '+e.rxLost+' 回':'')+'</b></div>';
+  }
   el.innerHTML=h;
 }
 

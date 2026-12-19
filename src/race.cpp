@@ -463,6 +463,12 @@ void sendC5Status() {
     el["version"]   = e.version;
     el["bytes"]     = e.bytesSent;
     el["watch"]     = elrsLinkWatch();
+    {   // the race director's switch path (ELRS settings: the switch)
+        ElrsRdDiag rd = elrsRdDiag();
+        el["rdFilter"] = rd.filter;
+        el["rdIgn"]    = rd.ignored;
+        el["rxLost"]   = rd.uartLost;
+    }
     pilotLinkToJson(el, d["links"].to<JsonArray>(), d["cand"].to<JsonArray>());
     // The race as the timer sees it, once a second: a browser that missed a
     // stop, clear or lap puts itself right from this.
