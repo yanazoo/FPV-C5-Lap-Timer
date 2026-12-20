@@ -9,12 +9,14 @@
 // again with them (racing, stopped, or cleared until the next start: then the
 // race's SD file is written again); the values are kept for the
 // pilot, so the next race counts with them.
-var rr={slot:-1,data:null,recMs:40,raceMs:0,t0:0,span:0,cur:-1,drag:null,bound:false,en:0,ex:0,lineDrag:null};
+var rr={slot:-1,data:null,recMs:40,raceMs:0,t0:0,span:0,cur:-1,drag:null,bound:false,en:0,ex:0,lineDrag:null,
+  gen:0,busy:false,failed:false};   // gen: this opening of the view (a fetch for an older one is dropped)
 
 async function openRssiRec(slot){
   if(!isAuthed){toast('🔒 ログインが必要です');return;}
   var p=slots[slot];if(!p)return;
   rr.slot=slot;rr.cur=-1;rr.data=null;rr.en=p.enterRssi;rr.ex=p.exitRssi;   // data=null: fetch it all
+  var gen=++rr.gen;rr.busy=false;rr.raceMs=0;rr.span=0;rr.t0=0;
   document.getElementById('rrMsg').textContent='';
   var nm=p.name==='---'?'Ch'+(slot+1):p.name;
   var n=document.getElementById('rrName');n.textContent=nm;n.className='cz-name '+PCLS[slot];
@@ -27,34 +29,58 @@ async function openRssiRec(slot){
     try{var lr=await (await fetch('/api/race/last?slot='+slot,{cache:'no-store'})).json();if(lr.ok)rr.last=lr;}catch(e){}
   }
   await rrFetch();
-  if(!rr.raceMs){rrInfo('このレースの RSSI の記録がありません（レース中に記録します。次のスタートで消えます）');rrDraw();}
+  if(gen!==rr.gen)return;   // closed, or another pilot's opened meanwhile
+  if(rr.failed){rrInfo('記録を読み込めませんでした（レース中は 2 秒ごとに読み直します）');rrDraw();}
+  else if(!rr.raceMs){rrInfo('このレースの RSSI の記録がありません（レース中に記録します。次のスタートで消えます）');rrDraw();}
   else{rrWhole();rrInfo();}
   // Racing: the record grows; fetch it again every 2 s (the view keeps
-  // its place; the whole-race view keeps showing the whole race).
+  // its place; the whole-race view keeps showing the whole race). One
+  // fetch at a time: on a busy WiFi (a race meeting) a fetch can take
+  // longer than 2 s, and stacked fetches made every one slower (and the
+  // timer busier) until the race stopped.
   clearInterval(rr.poll);
   rr.poll=setInterval(async function(){
-    if(rr.slot<0||!raceRunning||rr.lineDrag)return;
-    var whole=rr.span>=rr.raceMs;
+    if(rr.slot<0||gen!==rr.gen||!raceRunning||rr.lineDrag||rr.busy)return;
+    rr.last=null;   // racing: the passes are this race's, not the cleared one's
+    var whole=!rr.span||rr.span>=rr.raceMs;
     await rrFetch();
-    if(whole){rr.span=rr.raceMs;rr.t0=0;}
-    rrSyncPan();rrDraw();rrInfo();
+    if(gen!==rr.gen||rr.slot<0)return;
+    if(whole||rr.t0>rr.raceMs){rr.span=rr.raceMs;rr.t0=0;}
+    rrSyncPan();rrDraw();rrInfo(rr.failed?'記録を読み込めませんでした（読み直しています）':undefined);
   },2000);
 }
 // The record (first time whole, then only what was added: 4 h is 720 KB).
 // The last sample may still grow, so it is fetched again each time.
+// A new race since the last fetch (the record started again from 0): the
+// whole record again, not the old race's start with the new one's samples.
+// A fetch that hangs is given up after 20 s (the next one tries again).
 async function rrFetch(){
-  var have=rr.data&&rr.data.length?rr.data.length-1:0;
+  var gen=rr.gen,slot=rr.slot;
+  rr.busy=true;
   try{
-    var r=await fetch('/api/race/rssi?slot='+rr.slot+(have?'&from='+have:''),{cache:'no-store'});
-    if(!r.ok)throw 0;
-    rr.recMs=parseInt(r.headers.get('X-Rec-Ms'))||40;
-    rr.raceMs=parseInt(r.headers.get('X-Race-Ms'))||0;
-    var from=parseInt(r.headers.get('X-From'))||0,add=new Uint16Array(await r.arrayBuffer());
-    if(!from||!rr.data){rr.data=add;return;}
-    var d=new Uint16Array(from+add.length);d.set(rr.data.subarray(0,from));d.set(add,from);rr.data=d;
-  }catch(e){if(!rr.data){rr.data=new Uint16Array(0);rr.raceMs=0;}}
+    for(var pass=0;pass<2;pass++){
+      var have=rr.data&&rr.data.length?rr.data.length-1:0;
+      var ac=typeof AbortController==='function'?new AbortController():null,to=ac?setTimeout(()=>ac.abort(),20000):0;
+      try{
+        var r=await fetch('/api/race/rssi?slot='+slot+(have?'&from='+have:''),{cache:'no-store',signal:ac?ac.signal:undefined});
+        if(!r.ok)throw 0;
+        var recMs=parseInt(r.headers.get('X-Rec-Ms'))||40,raceMs=parseInt(r.headers.get('X-Race-Ms'))||0;
+        var from=parseInt(r.headers.get('X-From'))||0,add=new Uint16Array(await r.arrayBuffer());
+      }finally{clearTimeout(to);}
+      if(gen!==rr.gen)return;   // the view was closed or opened for another pilot
+      if(have&&rr.data&&(from<have||raceMs<rr.raceMs)){rr.data=null;rr.last=null;continue;}
+      rr.recMs=recMs;rr.raceMs=raceMs;rr.failed=false;
+      if(!from||!rr.data){rr.data=add;return;}
+      var d=new Uint16Array(from+add.length);d.set(rr.data.subarray(0,from));d.set(add,from);rr.data=d;
+      return;
+    }
+  }catch(e){
+    if(gen!==rr.gen)return;
+    rr.failed=true;
+    if(!rr.data){rr.data=new Uint16Array(0);rr.raceMs=0;}
+  }finally{if(gen===rr.gen)rr.busy=false;}
 }
-function closeRssiRec(){rr.slot=-1;rr.data=null;clearInterval(rr.poll);document.getElementById('rssiRec').style.display='none';}
+function closeRssiRec(){rr.gen++;rr.busy=false;rr.slot=-1;rr.data=null;clearInterval(rr.poll);document.getElementById('rssiRec').style.display='none';}
 // syncLaps() calls this: redraw the passes after an edit (any browser).
 function rrLapsChanged(){if(rr.slot>=0){rrDraw();rrInfo();}}
 

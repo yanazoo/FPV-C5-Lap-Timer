@@ -797,8 +797,15 @@ void registerHttpRoutes() {
         if (total > (size_t)c5RecCapMs() / C5_REC_MS * 2) total = (size_t)c5RecCapMs() / C5_REC_MS * 2;
         size_t from = req->hasParam("from") ? (size_t)req->getParam("from")->value().toInt() * 2 : 0;
         if (from > total) from = total;
-        AsyncWebServerResponse* res = req->beginResponse("application/octet-stream", total - from,
-            [slot, from](uint8_t* buf, size_t maxLen, size_t index) -> size_t { return c5RecRead(slot, from + index, buf, maxLen); });
+        // Never more than the length sent: with none (0) the server sends
+        // until the callback returns 0, which on a race just started went
+        // on past the end the page was told.
+        size_t len = total - from;
+        AsyncWebServerResponse* res = req->beginResponse("application/octet-stream", len,
+            [slot, from, len](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+                if (index >= len) return 0;
+                return c5RecRead(slot, from + index, buf, maxLen < len - index ? maxLen : len - index);
+            });
         res->addHeader("X-From", String(from / 2));
         res->addHeader("X-Rec-Ms", String(C5_REC_MS));
         res->addHeader("X-Race-Ms", String(ms));
