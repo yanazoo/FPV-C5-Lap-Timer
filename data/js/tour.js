@@ -361,7 +361,7 @@ async function tourLoadHeat(ri,hi){
     var r1=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(set)});
     if(!r1.ok)throw 0;
   }catch(e){toast('⚠️ レースの設定を変えられませんでした');return;}
-  await postSlots(ns);
+  if(!await postSlots(ns)){toast('⚠️ パイロットをレース画面に設定できませんでした。もう一度お試しください',4000);return;}
   tour.cur={r:ri,h:hi};
   if(await saveTour()){switchTab('race');if(typeof assignMode!=='undefined'&&assignMode)toast('ℹ️ チャンネルの自動割り当ては「手動」に切り替えました',4000);}
 }
@@ -401,6 +401,10 @@ function tcOpen(mode,ri,hi){
   $('tcNext').textContent=mode==='fix'?'✓ この減点に直す':mode==='cap'?'✓ この結果を取り込む':last?'✓ 結果を取り込んで大会タブへ（'+(r.kind==='final'?'決勝':tRoundLabel(r)+'の最後のヒート')+'）':'✓ 結果を取り込んで次のヒートへ';
   $('tcRedo').style.display=mode==='next'?'':'none';
   $('tcNote').textContent=mode==='fix'?(ri<tour.rounds.length-1?'⚠ 次のラウンドの組み合わせは作り直されます。':'ラップはそのままで、順位とライフを計算し直します。'):'コース間違いなどは、取り込む前にここで減点できます。';
+  // the race tab's pilots changed by hand meanwhile
+  var off=mode==='fix'?[]:tHere(h).filter(id=>{var ri2=tRoster(id);return !slots.some(s=>s.rosterIdx===ri2&&slotInUse(s));});
+  if(off.length)$('tcNote').textContent='⚠ レース画面にいないため 0 周になります：'+off.map(tName).join('、');
+  $('tcNote').style.color=off.length?'var(--err)':'';
   tcRows();
   $('tourClearModal').style.display='flex';
 }
@@ -506,8 +510,12 @@ function tUnsnap(){
 async function tourUndo(){
   if(!tour||!tour.undo||!isAuthed)return;
   if(!confirm(tour.undoPen?'最後の減点の変更を取り消します。よろしいですか？':'最後に取り込んだ結果を取り消します（そのヒートのラップは残りません）。減点だけを変えるときは「⚖ 減点を直す」を使ってください。よろしいですか？'))return;
-  tour=tUnsnap();
-  await saveTour('↩ 取り消しました');renderTour();renderTourBanner();
+  if(!tRaceIdle()){toast('⚠️ レース中・ラップが残っている間は取り消せません（クリアしてから）',4000);return;}
+  var c=(tour=tUnsnap()).cur;tour.cur=null;tPen={key:'',p:{}};
+  if(!await saveTour('↩ 取り消しました'))return;
+  // Its pilots back on the race tab: the next heat's were left there, and
+  // the heat flown again was taken in with 0 laps for everyone.
+  if(c)await tourLoadHeat(c.r,c.h);
 }
 // Ending the tournament: the organiser picks how, in a pop-up: keep it on
 // the SD card (to take up again; a finished one's results saved too), or end
