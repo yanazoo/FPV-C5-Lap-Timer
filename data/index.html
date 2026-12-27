@@ -766,6 +766,15 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
       </label>
       <button onclick="testVoice()" class="btn-secondary">🔊 テスト</button>
     </div>
+    <div class="voice-row" style="align-items:center">
+      <label class="toggle-sw">
+        <input type="checkbox" id="chimeToggle" onchange="setChime(this.checked)" checked>
+        <span class="toggle-track"></span>
+        🎺 大会のチャイム
+      </label>
+      <button onclick="testChime()" class="btn-secondary">🎺 試聴</button>
+    </div>
+    <p class="section-desc" style="margin:4px 0 0">「組み合わせを発表」と「呼び出し」の前に鳴ります（この端末だけの設定）</p>
   </div>
 
   <!-- ── ELRS OSD (vrxc_elrs) ── -->

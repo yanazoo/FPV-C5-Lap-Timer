@@ -923,7 +923,7 @@ function tourSayRound(ri){
   if(sayingLines('round'))stopLines('round');
   else if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
   else if(raceRunning){toast('⚠️ レース中は発表できません（ラップの読み上げが止まるため）',4000);return;}
-  else{sayLines(tRoundLines(ri),'round');toast('📢 '+tRoundLabel(tour.rounds[ri])+'の組み合わせを読み上げます',3000);}
+  else{sayLines(tRoundLines(ri),'round','all');toast('📢 '+tRoundLabel(tour.rounds[ri])+'の組み合わせを読み上げます',3000);}
   tRoundSayShow();
 }
 // The button follows the announcement (it ends, or a heat's call cuts it off).
@@ -943,11 +943,11 @@ function tNextLines(){
 }
 // Said even with lap calls off (a button was pressed for it); what was
 // being said is cut off.
-function tSay(lines){
+function tSay(lines,chime){
   if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
-  sayLines(lines);
+  sayLines(lines,undefined,chime);
 }
-function tourCall(ri,hi){if(!tour||!isAuthed)return;var L=tCallLines(ri,hi);tSay(L);toast('📢 '+L.join(' '),5000);}
+function tourCall(ri,hi){if(!tour||!isAuthed)return;var L=tCallLines(ri,hi);tSay(L,'call');toast('📢 '+L.join(' '),5000);}
 function tourCallNext(){
   if(!tour||!tour.cur||!isAuthed)return;
   var L=tNextLines();

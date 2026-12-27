@@ -95,6 +95,57 @@ var sfx={
   exit:  (slot)=>{rhBeep(35,chTone(slot),BEEP_VOL,'sawtooth',0.02);rhBeepAt(70,35,chTone(slot),BEEP_VOL,'sawtooth');}
 };
 
+// The fanfare before a tournament announcement (組み合わせの発表: 'all',
+// ヒートの呼び出し: 'call'): a synth. Notes: [Hz, start s, length s, level];
+// the last of a chord is its top note. 0 for the Hz: a drum.
+var chimeEnabled=localStorage.getItem('chime')!=='0';
+var CHIMES=(function(){
+  var ch=(fs,at,len)=>fs.map((f,i)=>[f,at,len,i===fs.length-1?1:0.5]);
+  return {
+    all:{ms:2000,vol:0.29,n:[[523.25,0,.1,1],[523.25,.13,.1,1],[523.25,.26,.1,1]].concat(ch([466.16,587.33,698.46],.42,.24),
+      ch([523.25,698.46,880],.7,.24),[[0,.98,.7,.9]],ch([523.25,659.25,783.99,1046.5],.98,1))},
+    call:{ms:950,vol:0.27,n:[[523.25,0,.09,1],[523.25,.12,.09,1],[0,.26,.7,.9]].concat(ch([523.25,659.25,783.99,1046.5],.26,.65))}
+  };
+})();
+var chimeOut=null;   // the one playing: {g (its volume), end}
+function chimeStop(){
+  var c=chimeOut;chimeOut=null;if(!c)return;
+  try{c.g.gain.setTargetAtTime(0,actx.currentTime,0.02);setTimeout(()=>c.g.disconnect(),200);}catch(e){}
+}
+// Plays it; returns how long to wait (ms) before speaking, 0: not played.
+function chimePlay(kind){
+  chimeStop();
+  if(!chimeEnabled)return 0;
+  ensureAudio();if(!actx)return 0;
+  try{
+    var C=CHIMES[kind],t0=actx.currentTime+0.05,out=actx.createGain(),lp=actx.createBiquadFilter();
+    out.gain.value=C.vol;out.connect(actx.destination);lp.type='lowpass';lp.frequency.value=4200;lp.connect(out);
+    var osc=(type,f,t,len,peak,drum)=>{
+      var o=actx.createOscillator(),g=actx.createGain();o.type=type;
+      g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+0.005);
+      if(drum){o.frequency.setValueAtTime(f*1.35,t);o.frequency.exponentialRampToValueAtTime(f,t+0.07);g.gain.exponentialRampToValueAtTime(0.0005,t+len);}
+      else{o.frequency.value=f;g.gain.setValueAtTime(peak,t+len-0.06);g.gain.linearRampToValueAtTime(0.0001,t+len);}
+      o.connect(g);g.connect(drum?out:lp);o.start(t);o.stop(t+len+0.02);
+      o.onended=()=>{o.disconnect();g.disconnect();};
+    };
+    C.n.forEach(n=>{var t=t0+n[1];
+      if(!n[0])[[1,1.5],[1.5,.6],[1.98,.35],[2.44,.2]].forEach(p=>osc('sine',98*p[0],t,n[2]/Math.sqrt(p[0]),p[1]*n[3],true));
+      else{[1,1.007,.993].forEach(r=>osc('sawtooth',n[0]*r,t,n[2],.36*n[3]));osc('sawtooth',n[0]/2,t,n[2],.2*n[3]);}
+    });
+    var me=chimeOut={g:out};
+    setTimeout(()=>{if(chimeOut===me){chimeOut=null;out.disconnect();}},C.ms+1000);
+    return C.ms+150;
+  }catch(e){return 0;}
+}
+function setChime(on){
+  chimeEnabled=!!on;try{localStorage.setItem('chime',on?'1':'0');}catch(e){}
+  if(on)testChime();else chimeStop();
+}
+function testChime(){
+  if(raceRunning){toast('⚠️ レース中は試聴できません');return;}
+  var was=chimeEnabled;chimeEnabled=true;chimePlay('all');chimeEnabled=was;
+}
+
 // Waiting calls: {text, key, at, keepMs}.
 var speechQ=[],speechBusy=false,speechWarmedUp=false;
 var speechBusyAt=0,speechMisses=0;
@@ -163,6 +214,7 @@ function speechBackFromSleep(){
   if(typeof speechSynthesis==='undefined')return;
   var away=hiddenAt?Date.now()-hiddenAt:0;hiddenAt=0;
   if(!IS_IOS&&away<3000)return;   // a quick look elsewhere on a PC: leave it
+  chimeStop();
   speechQ=[];speechCur=null;speechBusy=false;
   try{speechSynthesis.cancel();}catch(e){}
   if(IS_IOS)speechWarmedUp=false;
@@ -272,6 +324,7 @@ function warmSpeech(){
 var readyUtter=null;
 function announceStart(then){
   var go=then||function(){};
+  chimeStop();
   if(typeof speechSynthesis==='undefined'||!voiceEnabled||announceMode==='none'||announceMode==='beep'){go();return;}
   speechWarmedUp=true;
   var done=false,started=performance.now(),poll=null,cap=null;
@@ -302,19 +355,28 @@ function sayNow(text){
 }
 // Said now, line after line, in place of whatever was waiting or being said
 // (the countdown, a tournament heat called). No keepMs: never too old.
-function sayLines(lines,key){
+// chime: 'all' / 'call', the fanfare first (none during a race).
+var sayWait=0;
+function sayLines(lines,key,chime){
+  clearTimeout(sayWait);
   speechQ=lines.map(t=>({text:t,key:key,at:Date.now()}));
   var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
+  // On iPhone the tap's silent word (warmSpeech) may still be going: the
+  // fanfare covers it, so let it end.
+  var quiet=IS_IOS&&!speechCur;
   speechCur=null;speechBusy=false;
-  if(!busy){nextSpeech();return;}
-  try{speechSynthesis.cancel();}catch(e){}
+  var wait=chime&&!raceRunning?chimePlay(chime):(chimeStop(),0);
+  if(!busy&&!wait){nextSpeech();return;}
+  if(busy&&!(wait&&quiet))try{speechSynthesis.cancel();}catch(e){}
   // Safari drops a speak() made in the same moment as cancel().
-  speechBusy=true;speechBusyAt=Date.now();
-  setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},IS_IOS?80:0);
+  // (speechBusyAt ahead: the watchdog leaves the fanfare alone)
+  speechBusy=true;speechBusyAt=Date.now()+wait;
+  sayWait=setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},wait||(IS_IOS?80:0));
 }
 // Lines said with this key: some still to come? / stop them.
 function sayingLines(key){return !!(speechCur&&speechCur.key===key)||speechQ.some(q=>q.key===key);}
 function stopLines(key){
+  if(chimeOut&&sayingLines(key)&&!speechCur){chimeStop();clearTimeout(sayWait);speechBusy=false;}   // still in the fanfare
   speechQ=speechQ.filter(q=>q.key!==key);
   var c=speechCur;if(c&&c.key===key){c.again=true;speechDone(c,true);}
 }
@@ -406,6 +468,7 @@ function toggleVoice(){
       speechWarmedUp=true;
     }catch(e){}
   }else{
+    chimeStop();
     try{speechSynthesis.cancel();}catch(e){}
     speechQ=[];speechCur=null;speechBusy=false;
   }
@@ -415,6 +478,7 @@ function refreshVoiceBtns(){
     var el=document.getElementById(id);if(!el)return;
     el.checked=voiceEnabled;
   });
+  var c=document.getElementById('chimeToggle');if(c)c.checked=chimeEnabled;
 }
 
 // Browsers only allow sound after a tap or key press on the page. Unlock it
