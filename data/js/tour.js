@@ -67,7 +67,9 @@ async function saveTour(msg){
     }catch(e){why='⚠️ 接続エラー';}
   }
   tourSaving--;
-  if(ok){if(msg)toast(msg);}
+  // This page doesn't read its own save back (tourChanged): show it here, or
+  // the race tab's heat buttons don't come up for the heat just called.
+  if(ok){renderTour();renderTourBanner();if(msg)toast(msg);}
   else{toast(why,4000);clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,300);}
   return ok;
 }
@@ -818,11 +820,7 @@ function tNextLines(){
 // being said is cut off.
 function tSay(lines){
   if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
-  var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
-  speechQ=lines.slice();speechCur=null;speechBusy=false;
-  if(!busy){nextSpeech();return;}
-  try{speechSynthesis.cancel();}catch(e){}
-  speechBusy=true;setTimeout(()=>{speechBusy=false;nextSpeech();},IS_IOS?80:60);
+  sayLines(lines);
 }
 function tourCall(ri,hi){if(!tour||!isAuthed)return;var L=tCallLines(ri,hi);tSay(L);toast('📢 '+L.join(' '),5000);}
 function tourCallNext(){

@@ -298,7 +298,12 @@ function sayNow(text){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep'||typeof speechSynthesis==='undefined'){
     ensureAudio();sfx.tick();return;
   }
-  speechQ=[{text:text,at:Date.now()}];
+  sayLines([text]);
+}
+// Said now, line after line, in place of whatever was waiting or being said
+// (the countdown, a tournament heat called). No keepMs: never too old.
+function sayLines(lines){
+  speechQ=lines.map(t=>({text:t,at:Date.now()}));
   var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
   speechCur=null;speechBusy=false;
   if(!busy){nextSpeech();return;}
@@ -318,7 +323,8 @@ function speak(text,key,keepMs){
   if((speechCur&&speechCur.text===text)||speechQ.some(q=>q.text===text))return;
   if(key)speechQ=speechQ.filter(q=>q.key!==key);
   speechQ.push({text:text,key:key,at:Date.now(),keepMs:keepMs||SPEECH_KEEP_MS});
-  if(speechQ.length>8)speechQ.shift();
+  // (a heat being called stays whole)
+  if(speechQ.length>8){var i=speechQ.findIndex(q=>q.keepMs);speechQ.splice(i,1);}
   if(!speechBusy)nextSpeech();
 }
 // The current utterance c is over (ended, failed, went quiet or hung).
