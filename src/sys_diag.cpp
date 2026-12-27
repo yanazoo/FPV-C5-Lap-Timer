@@ -122,6 +122,13 @@ static void watchStall(uint32_t now) {
     saidAt = now | 1;
 }
 
+void sysLogHeap() {
+    char d[48];
+    snprintf(d, sizeof d, "メモリ %lu KB（最小 %lu・連続 %lu）", (unsigned long)(ESP.getFreeHeap() / 1024),
+             (unsigned long)(ESP.getMinFreeHeap() / 1024), (unsigned long)(ESP.getMaxAllocHeap() / 1024));
+    logEvent(LOG_S3, LOG_INFO, d);
+}
+
 // Free memory running low (and recovering), into the event log; and every
 // 15 minutes how much there is, the least so far and the largest block.
 static void watchHeap(uint32_t now) {
@@ -134,9 +141,7 @@ static void watchHeap(uint32_t now) {
     static uint32_t noteAt = 0;
     if (now - noteAt >= 15 * 60000UL) {
         noteAt = now;
-        snprintf(d, sizeof d, "メモリ %lu KB（最小 %lu・連続 %lu）", (unsigned long)(free / 1024),
-                 (unsigned long)(ESP.getMinFreeHeap() / 1024), (unsigned long)(ESP.getMaxAllocHeap() / 1024));
-        logEvent(LOG_S3, LOG_INFO, d);
+        sysLogHeap();
     }
     if (!low && free < 30000) {
         low = true;

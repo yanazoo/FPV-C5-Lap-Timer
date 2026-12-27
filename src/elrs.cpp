@@ -98,6 +98,7 @@ bool     uartMode = false;   // the UART bridge is the selected transport
 
 portMUX_TYPE stMux = portMUX_INITIALIZER_UNLOCKED;
 ElrsStatus   st = {};
+char         lostWhy[24] = "";   // why the netpack connection ended (event log)
 
 // Send over TCP without giving up the connection when lwIP is short of
 // buffers. WiFiClient::write() closes the socket on any error but EAGAIN,
@@ -117,6 +118,7 @@ bool tcpSend(const uint8_t* d, size_t n) {
             continue;
         }
         if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOMEM) {
+            snprintf(lostWhy, sizeof lostWhy, "送信 %d", errno);
             Serial.printf("[ELRS] netpack send error %d\n", errno);
             client.stop();
             return false;
@@ -402,6 +404,7 @@ bool tryConnect(IPAddress ip, int timeoutMs = 1500) {
     netpackAddr = (uint32_t)ip;
     char peer[40];
     snprintf(peer, sizeof peer, "%s:%u", ip.toString().c_str(), port);
+    lostWhy[0] = '\0';
     setStatus(true, peer);
     rdListenDue = rdValid;
     listenCfgDue = true;
@@ -497,6 +500,7 @@ void serviceTransport(uint32_t now) {
         if (client.connected() || st.connected) {
             Serial.println("[ELRS] WiFi link changed: netpack connection made again");
             client.stop();
+            strlcpy(lostWhy, "WiFi", sizeof lostWhy);
             setStatus(false, "");
         }
         lastAttempt = now - ELRS_RETRY_MS;
@@ -505,6 +509,7 @@ void serviceTransport(uint32_t now) {
         if (st.connected) {
             Serial.println("[ELRS] netpack connection lost");
             client.stop();
+            if (!lostWhy[0]) strlcpy(lostWhy, "相手側", sizeof lostWhy);
             setStatus(false, "");
         }
         // No WiFi link (client mode, rejoining): nothing to try, and a
@@ -567,6 +572,7 @@ void elrsConfigChanged() { post(ev(Ev::Config)); }
 
 bool elrsWantsNetpack() { return enabled && transport == 0 && !elrsStatus().connected; }
 uint32_t elrsNetpackIp() { return netpackAddr; }
+const char* elrsLostWhy() { return lostWhy[0] ? lostWhy : "設定"; }
 void elrsReconnect()     { post(ev(Ev::Reconnect)); }
 
 void elrsRaceStage() {

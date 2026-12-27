@@ -40,9 +40,16 @@ static bool     crashFallback = false;   // fell back because joining crashed th
 // Why the last attempt to join failed (WiFi disconnect reason, 0: none yet).
 static volatile uint8_t lastReason = 0;
 static uint8_t loggedReason = 0;
+static volatile uint32_t staEventAt = 0;   // the last failed or ended attempt to join
+static volatile bool     staKicked = false;   // netLoop() starts over: its own disconnect is no news
 
 static void onStaDisconnected(arduino_event_id_t, arduino_event_info_t info) {
     uint8_t r = info.wifi_sta_disconnected.reason;
+    staEventAt = millis();
+    if (staKicked && r == WIFI_REASON_ASSOC_LEAVE) {
+        staKicked = false;
+        return;
+    }
     lastReason = r ? r : WIFI_REASON_UNSPECIFIED;
 }
 
@@ -250,7 +257,7 @@ void netBegin() {
         // point never sleeps, which is why host mode was fine.
         WiFi.setSleep(false);
         staMode = true;
-        staSinceMs = millis();
+        staSinceMs = staEventAt = millis();
         rtcStaTrying = kStaTrying;
         if (netModeSw && netSwClosed == 0)
             Serial.printf("[WiFi] client: joining \"%s\" (mode switch: no AP fallback)\n", staSsid.c_str());
@@ -328,9 +335,24 @@ void netLoop() {
     if (staJoined) {
         staJoined = false;
         staSinceMs = now;
+        staEventAt = now;
         rtcStaTrying = kStaTrying;
         linkEpoch = linkEpoch + 1;
         Serial.printf("[WiFi] client: link lost (reason %u %s), reconnecting\n", lastReason, reasonText(lastReason));
+    }
+    // The library tries again by itself, but not after every reason (a
+    // router that says "leaving", reason 8, or one it doesn't know), nor when
+    // starting the attempt fails: the timer then stayed off the network until
+    // the fallback, or, waiting for the router during a race, until someone
+    // switched it off and on. An attempt ends within a few seconds, joined or
+    // with an event: neither for this long, nobody is trying. Start over.
+    wifi_ap_record_t ap;
+    uint32_t quiet = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? 20000 : 10000;   // on the network, waiting for an address: longer
+    if ((int32_t)(now - staEventAt) >= (int32_t)quiet) {
+        staEventAt = now;
+        staKicked = quiet == 20000;
+        Serial.println("[WiFi] client: nothing is trying to rejoin, starting over");
+        WiFi.reconnect();
     }
     // Link lost during a race (or with laps not yet cleared): wait longer
     // for the router, netRaceHoldSec (0: as long as it takes). Every phone

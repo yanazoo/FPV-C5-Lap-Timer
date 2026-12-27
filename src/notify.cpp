@@ -6,6 +6,7 @@
 #include "data_model.h"
 #include "elrs.h"
 #include "race.h"
+#include "sys_diag.h"
 #include "wifi_mgr.h"
 
 namespace {
@@ -146,13 +147,19 @@ void watch(uint32_t now) {
         alarmUntil = 0;
         if (!cur.active) buzz(false);
     }
-    if (hostUp && !wasAp) beepDouble(EV_WIFI);
+    if (hostUp && !wasAp) {
+        beepDouble(EV_WIFI);
+        if (ns.fallback) logEvent(LOG_S3, LOG_WARN, "WiFi 本体の電波に切替");
+    }
     if (!joined && wasJoined && netModeNow == NET_STA) { wifiLostAt = now | 1; wifiAlarmed = false; }
     if (!joined && wifiLostAt && !wifiAlarmed && !hostUp && now - wifiLostAt >= WIFI_ALARM_MS) {
         wifiAlarmed = true;
         if (buzFor(EV_WIFI)) alarmUntil = (now + ALARM_BUZZ_MS) | 1;
         Serial.println("[Notify] WiFi still lost: warning");
-        logEvent(LOG_S3, LOG_FAULT, "WiFi 切断が続いている");
+        char d[48];
+        snprintf(d, sizeof d, "WiFi 切断が続いている (%u)", ns.reason);   // the driver's reason
+        logEvent(LOG_S3, LOG_FAULT, d);
+        sysLogHeap();   // was it short of memory?
     }
     if (hostUp) { wifiLostAt = 0; wifiAlarmed = false; }   // fell back: the access point is ours
     wasJoined = joined;
@@ -171,7 +178,10 @@ void watch(uint32_t now) {
     if (!np && npWas && elrsCfg.enabled) {
         beepLong5(EV_NETPACK);
         npLost = true;
-        logEvent(LOG_S3, LOG_FAULT, "netpack 切断");
+        char d[48];
+        snprintf(d, sizeof d, "netpack 切断 (%s)", elrsLostWhy());
+        logEvent(LOG_S3, LOG_FAULT, d);
+        sysLogHeap();
     }
     if (!elrsCfg.enabled) npLost = false;
     npWas = np;

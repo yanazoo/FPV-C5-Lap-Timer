@@ -35,6 +35,7 @@ void elrsBegin();
 void elrsConfigChanged();
 // Transport settings changed: drop the connection and reconnect.
 void elrsReconnect();
+const char* elrsLostWhy();   // why the netpack connection last ended ("WiFi", "送信 104", "相手側")
 
 void elrsRaceStage();
 // countdownSec > 0: timed race, the goggles' race clock counts down.
