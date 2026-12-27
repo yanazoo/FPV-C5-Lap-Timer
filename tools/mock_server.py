@@ -9,7 +9,7 @@ active_update, config_changed), so several browsers can be checked
 against each other. GET /mock/lap?slot=N records a pass for slot N.
 GET /mock/seed loads sample pilots and a stopped race (for screenshots).
 A bad day: GET /mock/fail?path=/api/tour&n=2 fails the next n requests of a
-path (mode=hang: never answered), /mock/stats counts the requests per path,
+path (mode=hang: never answered, mode=503: that status), /mock/stats counts the requests per path,
 /mock/laps?n=600&slots=4 adds that many passes at once, MOCK_MAX_LAPS caps
 the laps kept as the firmware's kMaxLaps does.
 """
@@ -409,6 +409,7 @@ OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps 
 NOTIFY = {"buzzer": True, "led": True, "evBuz": 63, "evLed": 63, "vbatOn": True, "vbatRatio": 2.0, "vbatAlarm": 3.5}
 TOUR = {}   # the tournament the web UI keeps on the timer
 TOUR_REV = [1]   # its number, up with every save (tourstore::rev())
+TOUR_LAST = [0, 0, 0]   # the last save: page, version it was made from, version it became
 MAX_LAPS = int(os.environ.get("MOCK_MAX_LAPS", "4000"))
 FAIL, STATS = {}, {}   # /mock/fail, /mock/stats
 
@@ -537,7 +538,7 @@ class Handler(SimpleHTTPRequestHandler):
         if f[1] == "hang":
             time.sleep(60)
         else:
-            self.reply({"ok": False, "reason": "mock"}, 500)
+            self.reply({"ok": False, "reason": "mock"}, 503 if f[1] == "503" else 500)
         return True
 
     def do_GET(self):
@@ -832,6 +833,9 @@ class Handler(SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
+            by, base = (int(q.get(k, ["0"])[0]) for k in ("by", "base"))
+            if base and base != TOUR_REV[0] and TOUR_LAST != [by, base, TOUR_REV[0]]:   # made from an older version
+                return self.reply({"ok": False, "reason": "stale"}, 412)
             if not raw or len(raw) > 512 * 1024:
                 return self.reply({"ok": False, "reason": "size"}, 413)
             TOUR.clear()
@@ -841,7 +845,8 @@ class Handler(SimpleHTTPRequestHandler):
                 name = sd + ".json" if re.fullmatch(r"tourp_\d{1,16}", sd) else "tour_progress.json"
                 SD_FILES[name] = (raw, int(time.time()))
             TOUR_REV[0] += 1
-            broadcast({"type": "tour_changed", "rev": TOUR_REV[0], "by": int(q.get("by", ["0"])[0])})
+            TOUR_LAST[:] = [by, base, TOUR_REV[0]]
+            broadcast({"type": "tour_changed", "rev": TOUR_REV[0], "by": by, **({"more": True} if "more" in q else {})})
             return self.reply({"ok": True, "rev": TOUR_REV[0]})
         if p == "/api/notify":
             if "cal" in d:

@@ -64,7 +64,7 @@ void setup() {
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "Content-Type");
     initWsHandler();
     registerHttpRoutes();
-    server.begin();
+    httpBegin();
     Serial.printf("[Web] HTTP started  roster=%d/%d\n", rosterCount, MAX_REGISTERED);
 }
 

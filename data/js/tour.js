@@ -25,31 +25,39 @@ function tRaceTxt(){var m=tRaceOf('main'),q=tRaceOf('qual');return tour.cfg.qual
 
 var PAGE_ID=1+Math.floor(Math.random()*4e9);   // this page, in the saves it makes
 var tourRev=0;          // the timer's number for the version here
-var tourSeq=0,tourSaving=0,tourLoading=false,tourAgain=false,tourTimer=0,tourFails=0;
-// tour_changed: read it, unless this page saved it. Viewers spread over a
+var tourSeq=0,tourSaving=0,tourLoading=false,tourAgain=false,tourTimer=0,tourFails=0,tourAt=-1e9;   // tourAt: last saved or read here
+// tour_changed: read it, unless this page saved it. The pages spread over a
 // second or so: all at once they took every connection the timer has, and
-// the organiser's next save had to wait or failed.
+// the organiser's next save had to wait or failed. A heat taken in and the
+// next one called are two saves in a row (d.more: another one follows): read
+// once, after both.
 function tourChanged(d){
   if(d.by===PAGE_ID||(d.rev&&d.rev===tourRev))return;
   clearTimeout(tourTimer);
-  tourTimer=setTimeout(loadTour,isAuthed?50:200+Math.random()*1300);
+  tourTimer=setTimeout(loadTour,(d.more?5000:0)+(isAuthed?300+Math.random()*500:500+Math.random()*1500));
 }
+// The tab opened: read it again, unless it was saved or read just now (after a
+// round's last heat, while every other page reads it).
+function tourOpened(){if(performance.now()-tourAt>5000)loadTour();}
 async function loadTour(){
-  if(tourLoading){tourAgain=true;return;}
+  if(tourLoading||tourSaving){tourAgain=true;return;}   // when that is done
   tourLoading=true;
-  var seq=tourSeq,rev=0,d,got=false;
+  var seq=tourSeq,rev=0,d,got=false,busy=false;
   try{
-    d=await fetchT('/api/tour',null,15000,r=>{if(!r.ok)throw 0;rev=parseInt(r.headers.get('X-Rev'))||0;return r.json();});
+    d=await fetchT('/api/tour',null,15000,r=>{busy=r.status===503;if(!r.ok)throw 0;rev=parseInt(r.headers.get('X-Rev'))||0;return r.json();});
     got=true;tourFails=0;
   }catch(e){}
   tourLoading=false;
-  // Saved here since it was asked for: what came is the version before. It
-  // used to be taken all the same, and the heat just called was forgotten.
-  if(got&&seq===tourSeq&&!tourSaving){
-    tour=d&&d.v?d:null;tourRev=rev;
+  // Saved here since it was asked for: what came may be the version before
+  // (its number says so). Taken all the same, the heat just called was
+  // forgotten.
+  if(got&&!tourSaving&&(seq===tourSeq||rev>=tourRev)){
+    tour=d&&d.v?d:null;tourRev=rev;tourAt=performance.now();
     renderTour();renderTourBanner();
   }
-  if(tourAgain){tourAgain=false;loadTour();}
+  if(busy){   // enough others are reading it (http_routes.cpp): in turn
+    tourAgain=false;clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,500+Math.random()*1000);
+  }else if(tourAgain){tourAgain=false;loadTour();}
   else if(!got&&tourFails++<4){clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,1500*tourFails);}
 }
 // The timer keeps at most this much (tourstore::kMax). A tournament past it
@@ -74,27 +82,33 @@ function tourBody(){
 // A save that fails on the way is tried again (the same whole tournament, so
 // twice does no harm). Given up: back to what the timer has, or this page
 // would go on with a result nobody else knows of.
-async function saveTour(msg){
+async function saveTour(msg,more){
   // ?sd=: the timer's copy on the SD card, one file per tournament
   var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
-  var url='/api/tour?token='+encodeURIComponent(authToken||'')+'&by='+PAGE_ID+sd,body=tourBody();
-  var why='⚠️ 接続エラー',ok=false;
+  // &base=: the version this one was made from. Refused (412) if another
+  // organiser has saved since: theirs would be lost.
+  var url='/api/tour?token='+encodeURIComponent(authToken||'')+'&by='+PAGE_ID+sd+(more?'&more=1':'')+'&base=';
+  var why='⚠️ 接続エラー',ok=false,done=sayWaiting('⏳ 大会を保存しています…');
   tourSeq++;tourSaving++;
   for(var i=0;i<4&&!ok;i++){
     if(i)await new Promise(r=>setTimeout(r,600*i));
     try{
-      var st=await fetchT(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body},10000,
-        async r=>{if(r.ok){var j=await r.json();if(j.rev)tourRev=j.rev;}return r.status;});
+      var body=tourBody();   // as it is now: saved again meanwhile, an older one would undo that
+      var st=await fetchT(url+tourRev,{method:'POST',headers:{'Content-Type':'application/json'},body:body},longTime(10000,body.length),
+        async r=>{if(r.ok){var j=await r.json();if(j.rev>tourRev)tourRev=j.rev;}return r.status;});
       if(st===200)ok=true;
       else if(st===403){why='🔒 ログインし直してください';break;}
+      else if(st===412){why='⚠️ ほかの端末で大会が変わったため、保存していません。最新の内容に読み直すので、確認してからもう一度操作してください';break;}
       else{why='⚠️ 大会の保存エラー';if(st===413)break;}
     }catch(e){why='⚠️ 接続エラー';}
   }
-  tourSaving--;
+  tourSaving--;done();
   // This page doesn't read its own save back (tourChanged): show it here, or
   // the race tab's heat buttons don't come up for the heat just called.
-  if(ok){renderTour();renderTourBanner();if(msg)toast(msg);}
-  else{toast(why,4000);clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,300);}
+  if(ok){
+    tourAt=performance.now();renderTour();renderTourBanner();if(msg)toast(msg);
+    if(tourAgain&&!tourLoading){tourAgain=false;loadTour();}   // asked for meanwhile
+  }else{toast(why,why.length>40?8000:4000);clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,300);}
   return ok;
 }
 
@@ -376,18 +390,32 @@ function tHeatSlots(h){
 async function tourLoadHeat(ri,hi){
   if(!isAuthed)return;
   if(raceRunning||slots.some(p=>p.lapCount>0)){toast('⚠️ レース中・ラップが残っている間は変えられません（クリアしてから）',4000);return;}
-  var h=tour.rounds[ri].heats[hi],ns=tHeatSlots(h);
-  if(!ns)return;
+  var id=tour.created;
+  if(!await tHeatToRace(ri,hi))return;
+  // Read again meanwhile: another organiser ended it, or took back the result
+  // that had made this round.
+  if(!tour||tour.created!==id||!tour.rounds[ri]||!tour.rounds[ri].heats[hi]){toast('⚠️ ほかの端末で大会が変わりました。もう一度操作してください',5000);return;}
+  tour.cur={r:ri,h:hi};
+  if(await saveTour()){switchTab('race');if(typeof assignMode!=='undefined'&&assignMode)toast('ℹ️ チャンネルの自動割り当ては「手動」に切り替えました',4000);return;}
+  // Not saved (said). When another organiser called a heat just before, the
+  // race tab is that heat's: its pilots back onto it, once the tournament has
+  // been read again (saveTour asks for it).
+  for(var t=tour,i=0;i<100&&tour===t;i++)await new Promise(r=>setTimeout(r,100));
+  if(tour&&tour!==t&&tour.cur&&tRaceIdle())await tHeatToRace(tour.cur.r,tour.cur.h);
+}
+// A heat's race settings and pilots onto the race tab. false: not (said).
+async function tHeatToRace(ri,hi){
+  var ns=tHeatSlots(tour.rounds[ri].heats[hi]);
+  if(!ns)return false;
   var race=tRaceOf(tour.rounds[ri].kind);
   var set=race.sec?{rankMode:2,timeLimitSec:race.sec,totalLaps:0}:{rankMode:0,totalLaps:race.laps};
   set.assignMode=0;   // the heat's pilots stay on their channels
   try{
-    var r1=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(set)});
+    var r1=await postT('/api/settings',set,8000);
     if(!r1.ok)throw 0;
-  }catch(e){toast('⚠️ レースの設定を変えられませんでした');return;}
-  if(!await postSlots(ns)){toast('⚠️ パイロットをレース画面に設定できませんでした。もう一度お試しください',4000);return;}
-  tour.cur={r:ri,h:hi};
-  if(await saveTour()){switchTab('race');if(typeof assignMode!=='undefined'&&assignMode)toast('ℹ️ チャンネルの自動割り当ては「手動」に切り替えました',4000);}
+  }catch(e){toast('⚠️ レースの設定を変えられませんでした');return false;}
+  if(await postSlots(ns))return true;
+  toast('⚠️ パイロットをレース画面に設定できませんでした。もう一度お試しください',4000);return false;
 }
 // ── Penalties (コース間違いなど) ─────────────────────────────────────────
 // Given in the pop-up before a heat's result is taken in: laps off (−1, −2…)
@@ -498,17 +526,16 @@ async function tourCapture(next){
   tour.undo=tSnap();delete tour.undoPen;
   tRecord(c.r,c.h,rows);
   tour.last={r:c.r,h:c.h};
-  if(!await saveTour('✓ 結果を取り込みました'))return;
-  await clearAllLaps();
-  renderTour();renderTourBanner();
   // the next heat of the same round goes straight onto the race tab; after a
   // round's last heat, the tournament tab (the new round's heats, to check and
   // call before flying)
-  var ri=tour.rounds.length-1;
-  if(next===true&&tour.stage!=='done'&&ri===c.r){
-    var hi=tour.rounds[ri].heats.findIndex(x=>!x.res);
-    if(hi>=0){await tourLoadHeat(ri,hi);if(tour.cur){toast('▶ 次は '+tHeatName(ri,hi),4000);return;}}
-  }
+  var nx=()=>next===true&&tour.stage!=='done'&&tour.rounds.length-1===c.r?tour.rounds[c.r].heats.findIndex(x=>!x.res):-1;
+  if(!await saveTour('✓ 結果を取り込みました',nx()>=0))return;
+  await clearAllLaps();
+  renderTour();renderTourBanner();
+  if(!tour||!tour.rounds[c.r])return;   // ended or taken back on another device meanwhile
+  var ri=tour.rounds.length-1,hi=nx();
+  if(hi>=0){await tourLoadHeat(ri,hi);if(!tour)return;if(tour.cur){toast('▶ 次は '+tHeatName(tour.cur.r,tour.cur.h),4000);return;}}
   if(tour.stage!=='done'&&ri!==c.r)toast('🏁 '+tRoundLabel(tour.rounds[c.r])+'が終わりました。次は '+tRoundLabel(tour.rounds[ri])+'（大会タブで組み合わせを確認）',5000);
   switchTab('tour');
 }

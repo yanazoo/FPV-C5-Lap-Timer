@@ -1,8 +1,11 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <time.h>
+#include <lwip/priv/tcp_priv.h>
+#include <lwip/tcpip.h>
 #include "http_routes.h"
 #include "utf8.h"
 #include "c5_link.h"
@@ -438,6 +441,24 @@ struct TourUp {
 };
 AsyncWebServerRequest* tourUploader = nullptr;   // the save coming in (one at a time)
 tourstore::BufPtr      tourNew;
+// Browsers reading the tournament now, counted until the connection closes.
+// A large one takes each of them seconds on a weak WiFi; with all of them
+// at it the timer had no connection left (16 in all, one held by each
+// browser's WebSocket) for the organiser's next step. From the fourth on
+// they are told to ask again (tour.js does).
+const int        kTourReaders = 3;
+std::atomic<int> tourReaders{0};
+struct TourReader {
+    TourReader() { ++tourReaders; }
+    ~TourReader() { --tourReaders; }
+    TourReader(const TourReader&) = delete;
+};
+// The last save taken: the page, the version it was made from, and the
+// version it became (POST /api/tour).
+uint32_t tourBy = 0, tourBase = 0, tourMade = 0;
+uint32_t numParam(AsyncWebServerRequest* req, const char* name) {
+    return req->hasParam(name) ? (uint32_t)strtoul(req->getParam(name)->value().c_str(), nullptr, 10) : 0;
+}
 // A copy of the tournament on the SD card, made after each save: if the
 // timer's own copy is lost (the web UI written again, the timer's files
 // erased), the tournament can be taken up again from the card. One file per
@@ -1228,20 +1249,30 @@ void registerHttpRoutes() {
     server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_GET, [](AsyncWebServerRequest* req) {
         uint32_t rev = tourstore::rev();
         tourstore::BufPtr b = tourstore::get();
-        AsyncWebServerResponse* res =
-            b ? req->beginResponse("application/json", b->len, [b](uint8_t* out, size_t max, size_t at) -> size_t {
-                    size_t k = min(max, b->len - at);
-                    memcpy(out, b->data + at, k);
-                    return k;
-                })
-              : req->beginResponse(200, "application/json", "{}");
+        AsyncWebServerResponse* res;
+        if (!b) res = req->beginResponse(200, "application/json", "{}");
+        else if (b->len > 8192 && tourReaders >= kTourReaders)
+            res = req->beginResponse(503, "application/json", R"({"ok":false,"reason":"busy"})");
+        else {
+            auto me = std::make_shared<TourReader>();
+            res = req->beginResponse("application/json", b->len, [b, me](uint8_t* out, size_t max, size_t at) -> size_t {
+                size_t k = min(max, b->len - at);
+                memcpy(out, b->data + at, k);
+                return k;
+            });
+        }
         res->addHeader("X-Rev", String(rev));
         res->addHeader("Cache-Control", "no-store");
         req->send(res);
     });
     // POST ?token=: the body is the tournament as JSON ("{}": none), never
     // parsed. ?by=: the page that saves it (sent back in tour_changed: it
-    // has this version already). One at a time.
+    // has this version already). ?base=: the version it was made from; one
+    // made from an older version than the timer's is refused (412). Two
+    // organisers taking in the same heat, the second before its page had
+    // read the first one's save: every lap of the heat became 0. The same
+    // save again (its answer was lost) is taken. ?more=: another save follows
+    // at once (told to the others, who read it after that one). One at a time.
     server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_POST,
         [](AsyncWebServerRequest* req) {
             TourUp* u = reinterpret_cast<TourUp*>(req->_tempObject);
@@ -1253,11 +1284,13 @@ void registerHttpRoutes() {
             String n = req->hasParam("sd") ? req->getParam("sd")->value() : "";
             String path = tourSdNameOk(n) ? "/" + n + ".json" : String(kTourSdFile);
             tourstore::set(u->total > 2 ? b : nullptr, path.c_str());   // "{}": no tournament
-            uint32_t by = req->hasParam("by") ? (uint32_t)strtoul(req->getParam("by")->value().c_str(), nullptr, 10) : 0;
-            char m[72];
+            uint32_t by = numParam(req, "by");
+            tourBy = by, tourBase = numParam(req, "base"), tourMade = tourstore::rev();
+            char m[80];
             snprintf(m, sizeof m, R"({"ok":true,"rev":%lu})", (unsigned long)tourstore::rev());
             req->send(200, "application/json", m);
-            snprintf(m, sizeof m, R"({"type":"tour_changed","rev":%lu,"by":%lu})", (unsigned long)tourstore::rev(), (unsigned long)by);
+            snprintf(m, sizeof m, R"({"type":"tour_changed","rev":%lu,"by":%lu%s})", (unsigned long)tourstore::rev(), (unsigned long)by,
+                     req->hasParam("more") ? R"(,"more":true)" : "");
             wsText(m);
         },
         nullptr,
@@ -1269,7 +1302,10 @@ void registerHttpRoutes() {
                 *n = TourUp{};
                 n->total = total;
                 String token = req->hasParam("token") ? req->getParam("token")->value() : "";
+                uint32_t base = numParam(req, "base"), rev = tourstore::rev();
+                bool again = tourMade == rev && tourBase == base && tourBy == numParam(req, "by");
                 if (!wsTokenValid(token)) n->code = 403, n->why = R"({"ok":false,"reason":"login"})";
+                else if (base && base != rev && !again) n->code = 412, n->why = R"({"ok":false,"reason":"stale"})";
                 else if (!total || total > tourstore::kMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
                 else if (tourUploader) n->code = 409, n->why = R"({"ok":false,"reason":"busy"})";
                 else {
@@ -1349,4 +1385,16 @@ void registerHttpRoutes() {
         if (req->url().startsWith("/api")) req->send(404, "application/json", R"({"error":"not found"})");
         else cpRedirect(req);
     });
+}
+
+// AsyncTCP lets 5 connections wait to be taken. With 9 browsers asking in the
+// same moment (they all follow the same messages) the other 4 were dropped,
+// and each of them tried again a second or more later. Now as many as the
+// timer can have.
+void httpBegin() {
+    server.begin();
+    LOCK_TCPIP_CORE();
+    for (tcp_pcb_listen* p = tcp_listen_pcbs.listen_pcbs; p; p = p->next)
+        if (p->local_port == 80) p->backlog = CONFIG_LWIP_MAX_ACTIVE_TCP;
+    UNLOCK_TCPIP_CORE();
 }

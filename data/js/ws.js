@@ -86,7 +86,10 @@ function reconcileRace(r){
   // Not again for a number of laps the list has already been read at: it
   // would only say the same (a count that can't agree had every browser
   // fetch and redraw all the laps every second).
-  if(epochChanged||(mine!==r.laps&&!(lapSynced&&lapSynced.epoch===r.epoch&&lapSynced.n===r.laps)))syncLaps();
+  // Nor after a start or a clear, with no laps here or there: every browser
+  // asked in the same moment, which took all the connections the timer has
+  // (16), and the organiser's next step waited seconds for one.
+  if(!lapTimer&&((epochChanged&&(mine||r.laps))||(mine!==r.laps&&!(lapSynced&&lapSynced.epoch===r.epoch&&lapSynced.n===r.laps))))syncLaps();
 }
 
 function onMsg(d){
@@ -136,10 +139,10 @@ function onMsg(d){
     rosterWant=d.rr;
     if(gotInit&&d.rr!==undefined&&d.rr!==rosterRev)rosterSoon();
     if(gotInit&&d.tourRev!==undefined&&window.tourAsked&&typeof tourChanged==='function')tourChanged({rev:d.tourRev});
-    gotInit=true;
     // The lap list is asked for only when the race has laps.
-    if((d.pilots||[]).some(pd=>pd.lapCount>0))syncLaps();
+    if((d.pilots||[]).some(pd=>pd.lapCount>0)){if(gotInit)syncLapsSoon();else syncLaps();}
     else resetLaps();
+    gotInit=true;
     return;
   }
   if(d.type==='settings'){applySettings(d);return;}
@@ -244,7 +247,7 @@ function onMsg(d){
   if(d.type==='race_stage'){if(!raceRunning)showCountdown();return;}
   if(d.type==='race_clear'){recFull=false;onRaceClear();return;}
   if(d.type==='last_race_changed'){if(typeof rrLastChanged==='function')rrLastChanged(d);return;}
-  if(d.type==='laps_changed'){lapEpoch++;syncLaps();return;}   // a lap was deleted
+  if(d.type==='laps_changed'){lapEpoch++;syncLapsSoon();return;}   // a lap was deleted
   if(d.type==='time_up'){toast('⏱ 時間切れ');return;}
   if(d.type==='race_start'){onRaceStart(d.ts);return;}
   if(d.type==='race_resume'){onRaceResume(d.ts);return;}
@@ -311,16 +314,23 @@ function rosterSoon(){
   clearTimeout(rosterTimer);
   rosterTimer=setTimeout(()=>loadRoster(),isAuthed?50:200+Math.random()*1300);
 }
+// The roster read, or the channels changed: the lists that show them.
+function rosterShow(){
+  if(editingRosterId===null)renderRoster();
+  applyActiveToSlots();
+  if(typeof tour!=='undefined'&&tour&&typeof renderTour==='function')renderTour();   // a VTX changed: the heats' channels
+}
+var rosterAsked=0,rosterGot=0;
 async function loadRoster(tries){
   try{
-    var want=rosterWant;
-    rosterData=await fetchT('/api/pilots',null,10000,r=>{if(!r.ok)throw 0;return r.json();});
+    var want=rosterWant,me=++rosterAsked;
+    var list=await fetchT('/api/pilots',null,10000,r=>{if(!r.ok)throw 0;return r.json();});
+    if(me<rosterGot)return;   // asked for later, here sooner: that one is newer
+    rosterGot=me;rosterData=list;
     rosterRev=want===undefined?null:want;
     rebuildRosterIndex();
-    if(editingRosterId===null)renderRoster();
-    applyActiveToSlots();
+    rosterShow();
     if(tries){buildRaceCards();buildCalibCards();}   // a late roster: show it
-    if(typeof tour!=='undefined'&&tour&&typeof renderTour==='function')renderTour();   // a VTX changed: the heats' channels
     if(typeof loadTour==='function'&&!window.tourAsked){window.tourAsked=true;loadTour();}   // the race tab's banner
   }catch(e){
     tries=tries||0;
@@ -436,6 +446,14 @@ function setLaps(list){
     updateRaceCard(p);renderLapRows(p);
   });
   if(changed)renderRanking();
+}
+// syncLaps() for what every browser hears in the same moment (a lap deleted,
+// the WiFi back): viewers each a little later, so they don't take all the
+// timer's connections at once.
+var lapTimer=0;
+function syncLapsSoon(){
+  clearTimeout(lapTimer);
+  lapTimer=setTimeout(()=>{lapTimer=0;syncLaps();},isAuthed?0:100+Math.random()*900);
 }
 // Take the race's laps from the timer (after connecting or reconnecting,
 // which may be mid-race or after laps this browser missed). Laps that come

@@ -20,6 +20,7 @@ char              sdPath[40] = "";  // under mtx
 volatile uint32_t revNow  = 1;
 volatile uint32_t revFile = 1;      // the revision in LittleFS
 volatile uint32_t sdDueAt = 0;      // when the last save came in (0: on the card)
+volatile bool     hurry   = false;  // a restart waits for the write (flush())
 
 struct Lock {
     Lock() { xSemaphoreTake(mtx, portMAX_DELAY); }
@@ -31,14 +32,16 @@ bool writeFile(const BufPtr& b) {
     File f = LittleFS.open(kTmp, "w");
     if (!f) return false;
     size_t put = 0;
-    // By way of internal RAM: straight from PSRAM the flash driver writes it
-    // in many tiny steps, each of which stops both cores for a moment.
-    uint8_t piece[1024];
-    while (put < b->len) {
-        size_t n = min(sizeof piece, b->len - put);
-        memcpy(piece, b->data + put, n);
-        if (f.write(piece, n) != n) break;
+    while (put < b->len) {   // a flash block (4 KB) at a time
+        size_t n = min((size_t)4096, b->len - put);
+        if (f.write(b->data + put, n) != n) break;
         put += n;
+        // Erasing a block (some 45 ms) stops both cores: the C5's readings of
+        // that time are lost, and the web server waits for the file system. A
+        // short pause lets a page being opened (and all the others with it) go
+        // on. With the race's clock running, one block now and then: the pass
+        // times stay right (the largest tournament takes a minute that way).
+        if (put < b->len) vTaskDelay(pdMS_TO_TICKS(raceCore.running() && !hurry ? 400 : 10));
     }
     f.close();
     if (put != b->len) { LittleFS.remove(kTmp); return false; }
@@ -56,6 +59,10 @@ bool copyToSd(const BufPtr& b, const char* dest, uint32_t r) {
         size_t n = min((size_t)16384, b->len - off);
         if (!sdAppendFile(kSdTmp, b->data + off, n, off == 0)) break;
         off += n;
+        // loop() runs on this core at this priority: without a pause the card
+        // was taken again before it got its turn, and it stood still (no race
+        // start, no RSSI) until all of the tournament was copied.
+        vTaskDelay(2);
     }
     if (off == b->len && sdReplaceFile(kSdTmp, dest)) return true;
     if (off) sdDeleteFile(kSdTmp);
@@ -148,7 +155,9 @@ void service(uint32_t now) {
 }
 
 void flush(uint32_t ms) {
+    hurry = true;
     for (uint32_t t0 = millis(); revFile != revNow && millis() - t0 < ms;) delay(20);
+    hurry = false;
 }
 
 void fsEnd() {

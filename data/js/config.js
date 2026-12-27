@@ -288,9 +288,16 @@ async function onChSelectChange(sel){
 // false: not changed (said).
 async function postSlots(newSlots,msg){
   try{
-    var r=await fetch('/api/active',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slots:newSlots})});
+    var r=await postT('/api/active',{slots:newSlots},8000);
     if(!r.ok){toast('⚠️ 保存エラー');return false;}
-    activeSlotsLocal=newSlots;await loadRoster();buildRaceCards();buildCalibCards();
+    activeSlotsLocal=newSlots;
+    // The pilot list is as it was: no need to read it again for the channels
+    // (a tournament changes them at every heat).
+    if(rosterRev!==null&&newSlots.every(i=>i<0||rosterById[i])){
+      rosterData.forEach(r=>{r.activeSlot=newSlots.indexOf(r.id);});
+      rosterShow();
+    }else await loadRoster();
+    buildRaceCards();buildCalibCards();
     if(msg)toast(msg);
     return true;
   }catch(e){toast('⚠️ 接続エラー');return false;}
