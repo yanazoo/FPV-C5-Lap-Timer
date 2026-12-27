@@ -18,20 +18,58 @@ var TOUR_RULES={laps:'周回数 → トータルタイム → ベストラップ
 var TOUR_RACES=[3,4,5,6,7,8,9,10].map(n=>({k:'l'+n,t:n+' 周',laps:n}))
   .concat([1,2,3,4,5,6,7,8].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
 
-async function loadTour(){
-  try{var r=await fetch('/api/tour',{cache:'no-store'});if(!r.ok)return;var d=await r.json();tour=d&&d.v?d:null;}catch(e){return;}
-  renderTour();renderTourBanner();
+var PAGE_ID=1+Math.floor(Math.random()*4e9);   // this page, in the saves it makes
+var tourRev=0;          // the timer's number for the version here
+var tourSeq=0,tourSaving=0,tourLoading=false,tourAgain=false,tourTimer=0,tourFails=0;
+// tour_changed: read it, unless this page saved it. Viewers spread over a
+// second or so: all at once they took every connection the timer has, and
+// the organiser's next save had to wait or failed.
+function tourChanged(d){
+  if(d.by===PAGE_ID||(d.rev&&d.rev===tourRev))return;
+  clearTimeout(tourTimer);
+  tourTimer=setTimeout(loadTour,isAuthed?50:200+Math.random()*1300);
 }
-async function saveTour(msg){
+async function loadTour(){
+  if(tourLoading){tourAgain=true;return;}
+  tourLoading=true;
+  var seq=tourSeq,rev=0,d,got=false;
   try{
-    // ?sd=: the timer's copy on the SD card, one file per tournament
-    var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
-    var r=await fetch('/api/tour?token='+encodeURIComponent(authToken||'')+sd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(tour||{})});
-    if(r.status===403){toast('🔒 ログインし直してください');return false;}
-    if(!r.ok){toast('⚠️ 大会の保存エラー');return false;}
-    if(msg)toast(msg);
-    return true;
-  }catch(e){toast('⚠️ 接続エラー');return false;}
+    d=await fetchT('/api/tour',null,15000,r=>{if(!r.ok)throw 0;rev=parseInt(r.headers.get('X-Rev'))||0;return r.json();});
+    got=true;tourFails=0;
+  }catch(e){}
+  tourLoading=false;
+  // Saved here since it was asked for: what came is the version before. It
+  // used to be taken all the same, and the heat just called was forgotten.
+  if(got&&seq===tourSeq&&!tourSaving){
+    tour=d&&d.v?d:null;tourRev=rev;
+    renderTour();renderTourBanner();
+  }
+  if(tourAgain){tourAgain=false;loadTour();}
+  else if(!got&&tourFails++<4){clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,1500*tourFails);}
+}
+// A save that fails on the way is tried again (the same whole tournament, so
+// twice does no harm). Given up: back to what the timer has, or this page
+// would go on with a result nobody else knows of.
+async function saveTour(msg){
+  // ?sd=: the timer's copy on the SD card, one file per tournament
+  var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
+  var url='/api/tour?token='+encodeURIComponent(authToken||'')+'&by='+PAGE_ID+sd,body=JSON.stringify(tour||{});
+  var why='⚠️ 接続エラー',ok=false;
+  tourSeq++;tourSaving++;
+  for(var i=0;i<4&&!ok;i++){
+    if(i)await new Promise(r=>setTimeout(r,600*i));
+    try{
+      var st=await fetchT(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body},10000,
+        async r=>{if(r.ok){var j=await r.json();if(j.rev)tourRev=j.rev;}return r.status;});
+      if(st===200)ok=true;
+      else if(st===403){why='🔒 ログインし直してください';break;}
+      else{why='⚠️ 大会の保存エラー';if(st===413)break;}
+    }catch(e){why='⚠️ 接続エラー';}
+  }
+  tourSaving--;
+  if(ok){if(msg)toast(msg);}
+  else{toast(why,4000);clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,300);}
+  return ok;
 }
 
 // ── Pilots ───────────────────────────────────────────────────────────────

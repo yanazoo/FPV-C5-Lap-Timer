@@ -49,6 +49,7 @@ function rhBeep(ms,freq,vol,wave,fade){
   g.gain.exponentialRampToValueAtTime(0.00001,end+fade);
   o.connect(g);g.connect(actx.destination);
   o.start(t);o.stop(end+fade+0.02);
+  o.onended=()=>{o.disconnect();g.disconnect();};
 }
 function rhBeepAt(at,ms,freq,vol,wave,fade){setTimeout(()=>rhBeep(ms,freq,vol,wave,fade),at);}
 // Gate crossing pitch per channel: Ch1 440 Hz (A4) up in semitones to Ch8 659 Hz (E5).
@@ -94,7 +95,10 @@ var sfx={
   exit:  (slot)=>{rhBeep(35,chTone(slot),BEEP_VOL,'sawtooth',0.02);rhBeepAt(70,35,chTone(slot),BEEP_VOL,'sawtooth');}
 };
 
+// Waiting calls: {text, key, at, keepMs}.
 var speechQ=[],speechBusy=false,speechWarmedUp=false;
+var speechBusyAt=0,speechMisses=0;
+var SPEECH_KEEP_MS=12000;   // a lap call older than this is old news
 // The utterance the queue is saying now: {u, text, at, softMs, hardMs}. Kept here
 // until it ends: an utterance nothing refers to can be dropped by the
 // browser before it has been said (and its onend never comes).
@@ -113,11 +117,32 @@ var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='
 // lap calls went missing.
 setInterval(()=>{
   if(typeof speechSynthesis==='undefined')return;
-  var c=speechCur;if(!c)return;
+  var c=speechCur;
+  if(!c){
+    // Marked busy with nothing being said (a step lost while the page was
+    // asleep), or calls left waiting: go on, or it stays silent for good.
+    if(speechBusy?Date.now()-speechBusyAt>1500:speechQ.length){speechBusy=false;nextSpeech();}
+    return;
+  }
   var el=Date.now()-c.at;
-  if(el>c.hardMs)speechDone(c,true);
-  else if(el>c.softMs&&!speechSynthesis.speaking&&!speechSynthesis.pending)speechDone(c,false);
+  // After a long session the engine can take a call and never start it (each
+  // one then took 6 s to give up, and those behind it were dropped). Reset it
+  // and say the same call again, once.
+  if(!c.started&&!IS_IOS&&el>4000)speechReset(c);
+  else if(el>c.hardMs)speechDone(c,true);
+  else if(el>c.softMs&&!speechSynthesis.speaking&&!speechSynthesis.pending){
+    // iPhone: call after call going quiet without having started. Only a
+    // tap can unlock speech again there: the next one does.
+    if(!c.started&&++speechMisses>=3){speechMisses=0;if(IS_IOS)speechWarmedUp=false;speechDone(c,true);return;}
+    speechDone(c,false);
+  }
 },200);
+function speechReset(c){
+  speechCur=null;speechBusy=true;speechBusyAt=Date.now();
+  try{speechSynthesis.cancel();speechSynthesis.resume();}catch(e){}
+  if(!c.again)speechQ.unshift({text:c.text,key:c.key,at:c.asked,keepMs:c.keepMs,again:true});
+  setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},300);
+}
 // No keep-alive (pause() + resume() on a long utterance) and no resume()
 // while something is being said: iOS, after a long session, can report
 // "paused" or "speaking" wrongly, and resume() then says the current
@@ -143,6 +168,7 @@ function speechBackFromSleep(){
   if(IS_IOS)speechWarmedUp=false;
 }
 var cachedJaVoice=null;
+var voiceObj=null,voiceObjAt=0;   // looked up in the list again every minute (it is long on a phone)
 
 // The Japanese voice to speak with. A voice that is not on the device (an
 // online voice such as Chrome's "Google 日本語", or an iPhone voice that was
@@ -178,6 +204,11 @@ function pickJaVoice(){
 // looked up in the current list each time (an old voice object can stop
 // working after the list is reloaded).
 function getJaVoice(){
+  if(voiceObj&&cachedJaVoice&&Date.now()-voiceObjAt<60000)return voiceObj;
+  voiceObj=findJaVoice();voiceObjAt=Date.now();
+  return voiceObj;
+}
+function findJaVoice(){
   var vs=jaVoices();
   if(cachedJaVoice){
     var keep=vs.find(v=>v.name===cachedJaVoice);
@@ -238,6 +269,7 @@ function warmSpeech(){
     speechSynthesis.speak(u);speechWarmedUp=true;
   }catch(e){}
 }
+var readyUtter=null;
 function announceStart(then){
   var go=then||function(){};
   if(typeof speechSynthesis==='undefined'||!voiceEnabled||announceMode==='none'||announceMode==='beep'){go();return;}
@@ -245,7 +277,8 @@ function announceStart(then){
   var done=false,started=performance.now(),poll=null,cap=null;
   function finish(){if(done)return;done=true;clearInterval(poll);clearTimeout(cap);go();}
   try{
-    var u=new SpeechSynthesisUtterance('レディ');
+    speechQ=[];   // the last race's calls still waiting
+    var u=readyUtter=new SpeechSynthesisUtterance('レディ');   // kept, or the browser may drop it unsaid
     u.lang='ja-JP';u.rate=speechRate;
     var jaVoice=getJaVoice();if(jaVoice)u.voice=jaVoice;
     u.onend=finish;u.onerror=finish;
@@ -265,35 +298,42 @@ function sayNow(text){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep'||typeof speechSynthesis==='undefined'){
     ensureAudio();sfx.tick();return;
   }
-  speechQ=[text];
+  speechQ=[{text:text,at:Date.now()}];
   var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
   speechCur=null;speechBusy=false;
   if(!busy){nextSpeech();return;}
   try{speechSynthesis.cancel();}catch(e){}
   // Safari drops a speak() made in the same moment as cancel().
-  speechBusy=true;
+  speechBusy=true;speechBusyAt=Date.now();
   setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},IS_IOS?80:0);
 }
-function speak(text){
+// key: a waiting call with the same key is replaced (a pilot's lap still
+// waiting when their next one comes). When calls come faster than they can
+// be said, the oldest go: the new ones used to be dropped, and what was
+// heard ran half a minute behind.
+function speak(text,key,keepMs){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep')return;
   if(typeof speechSynthesis==='undefined')return;
   // The same call twice in a row (one lap reaching this page twice): once.
-  if((speechCur&&speechCur.text===text)||speechQ.indexOf(text)>=0)return;
-  if(speechQ.length<8)speechQ.push(text);
+  if((speechCur&&speechCur.text===text)||speechQ.some(q=>q.text===text))return;
+  if(key)speechQ=speechQ.filter(q=>q.key!==key);
+  speechQ.push({text:text,key:key,at:Date.now(),keepMs:keepMs||SPEECH_KEEP_MS});
+  if(speechQ.length>8)speechQ.shift();
   if(!speechBusy)nextSpeech();
 }
 // The current utterance c is over (ended, failed, went quiet or hung).
 function speechDone(c,cancel){
   if(speechCur!==c)return;   // an older utterance: not the queue's business
-  speechCur=null;
+  speechCur=null;speechBusyAt=Date.now();
   if(cancel){try{speechSynthesis.cancel();}catch(e){}}
   setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},cancel&&IS_IOS?80:60);
 }
 function nextSpeech(){
   if(speechCur)return;
+  while(speechQ.length&&speechQ[0].keepMs&&Date.now()-speechQ[0].at>speechQ[0].keepMs)speechQ.shift();
   if(!speechQ.length){speechBusy=false;return;}
-  speechBusy=true;
-  var text=speechQ.shift();
+  speechBusy=true;speechBusyAt=Date.now();
+  var q=speechQ.shift(),text=q.text;
   var u=new SpeechSynthesisUtterance(text);
   u.lang='ja-JP';u.rate=speechRate;
   var jaVoice=getJaVoice();
@@ -303,8 +343,9 @@ function nextSpeech(){
   // cancel and go on.
   var rate=Math.max(0.5,speechRate);
   var estMs=Math.max(900,text.length*200/rate);
-  var c={u:u,text:text,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
+  var c={u:u,text:text,key:q.key,asked:q.at,keepMs:q.keepMs,again:q.again,started:false,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
   speechCur=c;
+  u.onstart=()=>{c.started=true;speechMisses=0;};
   u.onend=()=>speechDone(c,false);
   u.onerror=()=>speechDone(c,false);
   try{

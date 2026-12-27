@@ -11,6 +11,7 @@
 #include <WiFi.h>
 #include "elrs.h"
 #include "sd_store.h"
+#include "tour_store.h"
 #include "wifi_mgr.h"
 
 AsyncWebServer server(80);
@@ -37,6 +38,7 @@ struct WsClient {
     uint32_t since;
     uint32_t ip;        // the browser's address (taken as it connected)
     int8_t   session;   // -1 viewer, else index into sessions
+    uint32_t tele;      // the last telemetry frame sent to it (0: none)
 };
 struct Session {
     bool     used;
@@ -52,7 +54,7 @@ static void rememberClient(uint32_t id, bool on, uint32_t ip = 0) {
     portENTER_CRITICAL(&idMux);
     int i = 0;
     while (i < wsIdCount && wsClients[i].id != id) ++i;
-    if (on && i == wsIdCount && wsIdCount < kMaxClients) wsClients[wsIdCount++] = {id, millis(), ip, -1};
+    if (on && i == wsIdCount && wsIdCount < kMaxClients) wsClients[wsIdCount++] = {id, millis(), ip, -1, 0};
     if (!on && i < wsIdCount) {
         int8_t sess = wsClients[i].session;
         if (sess >= 0) sessions[sess].lastSeen = millis();   // grace starts now
@@ -323,30 +325,98 @@ static void keepRoomForNetpack(uint32_t now) {
     }
 }
 
+static AsyncWebSocketSharedBuffer shared(const String& msg) {
+    return std::make_shared<std::vector<uint8_t>>(msg.begin(), msg.end());
+}
+
 // The 10 Hz telemetry goes only to admins (viewers see the light screen)
 // and only to browsers that are keeping up. A client's queue holds 32
 // messages and, once full, drops whatever comes next; a phone that fell
 // behind for a few seconds had its queue filled with telemetry, so
 // race_stop / race_clear / laps were the ones dropped and that browser fell
-// out of step. Telemetry is the one message that can be skipped.
-void wsTelemetry(const String& msg) {
+// out of step. Telemetry is the one message that can be skipped: with two
+// messages still on their way (sent or waiting), this frame waits for the
+// next one, which then carries the readings missed (build(n): n missed
+// frames before this one). Queued instead, old readings held up the new
+// ones, and the calibration waveform ran late.
+void wsTelemetry(uint32_t frame, int maxMissed, String (*build)(int missed)) {
+    struct To { uint32_t id, tele; } to[kMaxClients];
+    int n = 0;
+    portENTER_CRITICAL(&idMux);
+    for (int c = 0; c < wsIdCount; c++)
+        if (wsClients[c].session >= 0) to[n++] = {wsClients[c].id, wsClients[c].tele};
+    portEXIT_CRITICAL(&idMux);
+    if (!n) return;
+    AsyncWebSocketSharedBuffer now;   // the usual one: nothing missed
+    uint32_t sent[kMaxClients];
+    int nSent = 0;
+    {
+        // The list held (see WsLockOf): no client is deleted while it is used.
+        asyncsrv::lock_guard_type lock(ws.*wsLockPtr(WsLockTag{}));
+        for (AsyncWebSocketClient& c : ws.getClients()) {
+            int i = 0;
+            while (i < n && to[i].id != c.id()) ++i;
+            if (i == n || c.status() != WS_CONNECTED || c.queueLen() >= 2) continue;
+            uint32_t missed = to[i].tele ? frame - to[i].tele - 1 : 0;
+            if (missed > (uint32_t)maxMissed) missed = maxMissed;
+            bool ok;
+            if (missed) ok = c.text(shared(build((int)missed)));
+            else {
+                if (!now) now = shared(build(0));
+                ok = c.text(now);
+            }
+            if (ok) sent[nSent++] = c.id();
+        }
+    }
+    portENTER_CRITICAL(&idMux);
+    for (int k = 0; k < nSent; k++)
+        for (int c = 0; c < wsIdCount; c++)
+            if (wsClients[c].id == sent[k]) wsClients[c].tele = frame;
+    portEXIT_CRITICAL(&idMux);
+}
+
+// The 1 Hz status: the whole of it to admins, the short one to viewers.
+// Skipped for a browser far behind (the next one says it all again).
+void wsStatus(const String& admin, const String& viewer) {
     uint32_t ids[kMaxClients];
     int n = 0;
     portENTER_CRITICAL(&idMux);
     for (int c = 0; c < wsIdCount; c++)
         if (wsClients[c].session >= 0) ids[n++] = wsClients[c].id;
     portEXIT_CRITICAL(&idMux);
-    if (!n) return;
-    auto buf = std::make_shared<std::vector<uint8_t>>(msg.begin(), msg.end());
-    // The list held (see WsLockOf): no client is deleted while it is used.
+    AsyncWebSocketSharedBuffer a = shared(admin), v = shared(viewer);
     asyncsrv::lock_guard_type lock(ws.*wsLockPtr(WsLockTag{}));
     for (AsyncWebSocketClient& c : ws.getClients()) {
-        bool admin = false;
-        for (int i = 0; i < n && !admin; ++i) admin = ids[i] == c.id();
-        if (admin && c.status() == WS_CONNECTED && c.queueLen() < 4) c.text(buf);
+        if (c.status() != WS_CONNECTED || c.queueLen() >= 8) continue;
+        bool isAdmin = false;
+        for (int i = 0; i < n && !isAdmin; ++i) isAdmin = ids[i] == c.id();
+        c.text(isAdmin ? a : v);
     }
 }
 void wsText(const char* msg)   { ws.textAll(msg); }
+
+// A number that changes with the roster (names, VTX, thresholds): in init and
+// active_update, so a browser reads /api/pilots again only when it changed.
+// Every heat of a tournament changes the channels: each browser used to
+// fetch the whole roster every time, all at once. Call under the lock.
+static uint32_t rosterRev() {
+    uint32_t h = 2166136261u;
+    auto add = [&h](const void* p, size_t n) {
+        for (const uint8_t* b = (const uint8_t*)p; n--; b++) h = (h ^ *b) * 16777619u;
+    };
+    add(&rosterCount, sizeof rosterCount);
+    for (int i = 0; i < rosterCount; i++) {
+        const PilotRoster& p = roster[i];
+        add(p.name, strlen(p.name) + 1);
+        add(p.yomi, strlen(p.yomi) + 1);
+        add(p.bind, strlen(p.bind) + 1);
+        add(&p.freqMhz, sizeof p.freqMhz);
+        add(&p.osd, sizeof p.osd);
+        add(&rosterCal[i], sizeof rosterCal[i]);
+        if (rosterUid[i].set) add(rosterUid[i].uid, 6);
+    }
+    return h;
+}
 
 static void addSlots(JsonArray pa, bool withRace) {
     for (int s = 0; s < MAX_ACTIVE; s++) {
@@ -412,6 +482,7 @@ void wsActiveUpdate() {
     d["type"] = "active_update";
     {
         Guard g;
+        d["rr"] = rosterRev();
         addSlots(d["pilots"].to<JsonArray>(), false);
     }
     String s;
@@ -459,6 +530,8 @@ static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventTyp
         doc["now"]           = now;   // the browser's race clock follows this clock
         doc["boot"]          = bootId();   // changes when the timer restarts: pages reload
         doc["sdPresent"]     = sdPresent;
+        doc["rr"]            = rosterRev();
+        doc["tourRev"]       = tourstore::rev();
         addSettings(doc);
         addSlots(doc["pilots"].to<JsonArray>(), true);
     }

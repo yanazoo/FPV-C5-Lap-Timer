@@ -13,6 +13,7 @@
 #include "nvs_store.h"
 #include "race.h"
 #include "ws_handler.h"
+#include "tour_store.h"
 
 bool sdPresent     = false;
 bool sdPollEnabled = false;
@@ -60,7 +61,7 @@ void sdInit() {
     sdPresent = mount();
     if (sdPresent) Serial.printf("[SD] card OK  %lluMB\n", SD.cardSize() / (1024ULL * 1024ULL));
     else Serial.println("[SD] no card");
-    xTaskCreatePinnedToCore(sdHotplugTask, "sdplug", 6144, nullptr, 1, nullptr, 1);
+    xTaskCreatePinnedToCore(sdHotplugTask, "sdplug", 8192, nullptr, 1, nullptr, 1);
 }
 
 void sdShutdown() {
@@ -94,6 +95,7 @@ static void sdCheckHotplug(uint32_t now) {
 static void sdHotplugTask(void*) {
     for (;;) {
         if (sdPollEnabled && !raceActive()) sdCheckHotplug(millis());
+        tourstore::service(millis());   // the tournament, after a save
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

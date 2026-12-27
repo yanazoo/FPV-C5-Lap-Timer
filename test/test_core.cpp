@@ -349,6 +349,35 @@ void testRaceImmediatePauseFinish() {
     CHECK(r.lapMs == 0);
 }
 
+// Over an hour of continuous timing: every pass is kept (the count stood
+// still at 500, and the browsers read the list again every second), and a
+// copy (the race just cleared) holds its own laps.
+void testRaceLong() {
+    race::Core c;
+    CHECK(c.lapCapacity() == 0);
+    c.cooldownMs = 1000;
+    c.start(1);
+    race::PassResult r;
+    uint32_t t = 0;
+    for (int k = 0; k < 300; ++k)
+        for (int s = 0; s < 8; ++s) CHECK(c.pass(s, s, t += 2500, 600, &r));
+    CHECK(c.lapCount() == 2400 && c.laps(7) == 299 && r.lapCount == 300);
+    race::Core last;
+    last = c;
+    c.clear();
+    CHECK(c.lapCount() == 0 && last.lapCount() == 2400 && last.lap(2399).ts == t);
+    last.stop(t + 1);
+    CHECK(last.deleteLap(3, 0) && last.lapCount() == 2399 && last.laps(3) == 298);
+    uint32_t at[2] = {5000, 30000};
+    uint16_t pk[2] = {500, 510};
+    CHECK(last.replaceSlot(3, 3, at, pk, 2, 0) == 2 && last.lapCount() == 2102);
+    for (int i = 1; i < last.lapCount(); ++i) CHECK((int32_t)(last.lap(i).ts - last.lap(i - 1).ts) >= 0);
+    // Full: passes still count for the pilot, the list just stops growing.
+    c.start(1);
+    for (int k = 0; k < race::kMaxLaps + 5; ++k) CHECK(c.pass(0, 0, (uint32_t)(k + 1) * 2000, 600, &r));
+    CHECK(c.lapCount() == race::kMaxLaps && r.lapCount == (uint32_t)race::kMaxLaps + 5);
+}
+
 void testRaceTimed() {
     race::PassResult r;
     // Last lap counts: the first pass after the time is up ends the race.
@@ -1155,6 +1184,7 @@ int runTests() {
     testFindPasses();
     testRaceReplaceSlot();
     testRaceImmediatePauseFinish();
+    testRaceLong();
     testRaceTimed();
     testPositions();
     testOsdLapFlow();

@@ -98,7 +98,11 @@ function applyActiveToSlots(){
 // A pilot on the slot, or (auto in races) one who left it with laps there.
 function slotInUse(p){return (p.rosterIdx>=0&&p.freq>0)||!!p.gone;}
 
+// What the cards are built from: the same, no need to build them again.
+var raceKey='',calibKey='';
+function slotsKey(){return JSON.stringify(slots.map(p=>[p.rosterIdx,p.name,p.freq,!!p.gone]));}
 function buildRaceCards(){
+  raceKey=slotsKey();
   var g=document.getElementById('pilotGrid');g.innerHTML='';
   var shown=0;
   slots.forEach(p=>{
@@ -204,7 +208,9 @@ function addLapRow(p, lapMs, cumMs, quiet){
   if(quiet)return;
   var card=e?e.card:document.getElementById('rc-'+p.id);
   card.classList.remove('flash');void card.offsetWidth;card.classList.add('flash');
-  card.addEventListener('animationend',()=>card.classList.remove('flash'),{once:true});
+  // One listener per card: on a hidden tab the animation never ends, and one
+  // per lap piled up.
+  if(!card._fl){card._fl=true;card.addEventListener('animationend',()=>card.classList.remove('flash'));}
 }
 // ── Deleting a wrong lap ────────────────────────────────────────────────
 // Tap a lap row (logged in): confirm, and the timer deletes that pass. Its
@@ -508,7 +514,7 @@ function checkFinished(p,finished){
   if(finished){
     ensureAudio();sfx.finish();
     if(voiceEnabled&&announceMode!=='beep'&&announceMode!=='none'){
-      speak(getSpokenName(p)+'、フィニッシュ');   // after the lap call, through the queue
+      speak(getSpokenName(p)+'、フィニッシュ',null,30000);   // after the lap call, through the queue
     }
   }
 }

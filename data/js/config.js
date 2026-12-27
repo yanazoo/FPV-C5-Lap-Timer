@@ -406,7 +406,7 @@ function renderC5Status(){
   var h='<div class="kv"><span>C5 受信機</span><b style="color:'+(ok?'var(--ok)':'var(--err)')+'">'
     +(c.online?esc(c.state):'オフライン')+'</b></div>'
     +'<div class="kv"><span>ファームウェア / ゲイン</span><b>'+(c.fw||'-')+' / '+(c.gain>=0?c.gain:'-')+'</b></div>'
-    +'<div class="kv"><span>レコード / 欠落 / 不良</span><b>'+c.records+' / '+c.gaps+' / '+c.bad+'</b></div>'
+    +'<div class="kv"><span>レコード / 欠落 / 不良</span><b>'+(c.records!=null?c.records+' / '+c.gaps+' / '+c.bad:'-')+'</b></div>'
     +'<div class="kv"><span>チャネル送信（直近60秒）</span><b>'+(c.sentMin!=null?c.sentMin:'-')+' 回</b></div>'
     +c5FaultRow(c.fault)
     +'<div class="rate-row">';

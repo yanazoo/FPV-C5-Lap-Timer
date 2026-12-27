@@ -88,6 +88,15 @@ function toast(msg, dur) {
   t._hideTimer=setTimeout(()=>t.classList.remove('show'),dur);
 }
 
+// A request that gives up after ms: without a limit, one lost on a busy WiFi
+// stays open for a minute or more, and whatever waits for it with it.
+// read(response) is inside the limit too.
+async function fetchT(url,opt,ms,read){
+  var ac=typeof AbortController==='function'?new AbortController():null,to=ac?setTimeout(()=>ac.abort(),ms):0;
+  try{var r=await fetch(url,Object.assign({cache:'no-store',signal:ac?ac.signal:undefined},opt||{}));return read?await read(r):r;}
+  finally{clearTimeout(to);}
+}
+
 function pad(n,w){return String(n).padStart(w,'0');}
 function fmt(ms){if(!ms)return'--:--.---';var m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000),f=ms%1000;return m+':'+pad(s,2)+'.'+pad(f,3);}
 function fmtTimer(ms){var h=Math.floor(ms/3600000),m=Math.floor((ms%3600000)/60000),s=Math.floor((ms%60000)/1000),cs=Math.floor((ms%1000)/10);if(h>0)return pad(h,2)+':'+pad(m,2)+':'+pad(s,2)+'.'+pad(cs,2);return pad(m,2)+':'+pad(s,2)+'.'+pad(cs,2);}

@@ -21,6 +21,7 @@ function calibLoopsStart(){
 }
 
 function buildCalibCards(){
+  calibKey=slotsKey();
   var g=document.getElementById('calibGrid');g.innerHTML='';
   slots.forEach(function(p){
     var d=document.createElement('div');d.className='calib-card';
@@ -55,7 +56,8 @@ function initChart(id){
   cv.width = cv.offsetWidth || cv.parentElement.offsetWidth || 300;
   cv.height = 130;
   var col=getComputedStyle(document.documentElement).getPropertyValue('--p'+id).trim();
-  charts[id]={cv,ctx:cv.getContext('2d'),data:new Float32Array(200).fill(0),cross:new Uint8Array(200),col:col};
+  var o=charts[id],ri=slots[id].rosterIdx;if(o&&o.ri!==ri)o=null;   // the same pilot: the waveform stays
+  charts[id]={cv,ctx:cv.getContext('2d'),data:o?o.data:new Float32Array(200),cross:o?o.cross:new Uint8Array(200),col:col,ri:ri};
   drawChart(id);
 }
 

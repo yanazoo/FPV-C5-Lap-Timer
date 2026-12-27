@@ -11,6 +11,7 @@
 #include <driver/temperature_sensor.h>
 #include "data_model.h"
 #include "sd_store.h"
+#include "tour_store.h"
 #include "wifi_mgr.h"
 
 namespace {
@@ -106,7 +107,23 @@ void sysClearCrashes() {
 
 void sysRequestRestart(uint32_t inMs) { restartAt = millis() + (inMs ? inMs : 1); }
 
-// Free memory running low (and recovering), into the event log.
+// loop() (laps, telemetry, status) held up: into the event log, the longest
+// of each minute, to see what a slow timer was doing at the time.
+static void watchStall(uint32_t now) {
+    static uint32_t last = 0, worst = 0, saidAt = 0;
+    uint32_t took = last ? now - last : 0;
+    last = now;
+    if (now > 10000 && took > 700 && took > worst) worst = took;   // not while starting up
+    if (!worst || (saidAt && now - saidAt < 60000)) return;
+    char d[48];
+    snprintf(d, sizeof d, "処理の停滞 %lu ms", (unsigned long)worst);
+    logEvent(LOG_S3, LOG_WARN, d);
+    worst = 0;
+    saidAt = now | 1;
+}
+
+// Free memory running low (and recovering), into the event log; and every
+// 15 minutes how much there is, the least so far and the largest block.
 static void watchHeap(uint32_t now) {
     static uint32_t lastLook = 0;
     static bool low = false;
@@ -114,6 +131,13 @@ static void watchHeap(uint32_t now) {
     lastLook = now;
     uint32_t free = ESP.getFreeHeap();
     char d[48];
+    static uint32_t noteAt = 0;
+    if (now - noteAt >= 15 * 60000UL) {
+        noteAt = now;
+        snprintf(d, sizeof d, "メモリ %lu KB（最小 %lu・連続 %lu）", (unsigned long)(free / 1024),
+                 (unsigned long)(ESP.getMinFreeHeap() / 1024), (unsigned long)(ESP.getMaxAllocHeap() / 1024));
+        logEvent(LOG_S3, LOG_INFO, d);
+    }
     if (!low && free < 30000) {
         low = true;
         snprintf(d, sizeof d, "メモリ不足 %lu KB", (unsigned long)(free / 1024));
@@ -127,10 +151,12 @@ static void watchHeap(uint32_t now) {
 
 void sysLoop(uint32_t now) {
     watchHeap(now);
+    watchStall(now);
     uint32_t at = restartAt;
     if (!at || (int32_t)(now - at) < 0) return;
     restartAt = 0;
     Serial.println("[Sys] restarting");
+    tourstore::flush(3000);   // a tournament just saved, still on its way to the flash
     ws.closeAll(1001, "restart");
     if (netIsAp()) esp_wifi_deauth_sta(0);   // every phone on our access point
     else {

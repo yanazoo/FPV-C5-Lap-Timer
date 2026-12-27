@@ -1,4 +1,6 @@
 #include <ArduinoJson.h>
+#include <memory>
+#include <new>
 #include "race.h"
 #include "gate_tracker.h"
 #include "pilot_link.h"
@@ -196,9 +198,14 @@ int raceRecount(int slot, uint16_t enter, uint16_t exit, int* rosterIdx) {
     int n;
     const uint16_t* rec = c5RecData(slot, &n);
     if (!rec || !n) return -1;
-    static uint32_t at[256];
-    static uint16_t peak[256];
-    int found = gate::findPasses(rec, n, C5_REC_MS, enter, exit, at, peak, 256);
+    // Up to 2000 passes of the pilot (a race of hours).
+    constexpr int kMost = 2000;
+    struct Work { uint32_t at[kMost], had[kMost]; uint16_t peak[kMost]; };
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    if (!work) return -1;
+    uint32_t *at = work->at, *had = work->had;
+    uint16_t* peak = work->peak;
+    int found = gate::findPasses(rec, n, C5_REC_MS, enter, exit, at, peak, kMost);
     int positions[MAX_ACTIVE], laps[MAX_ACTIVE], kept, ri = -1;
     uint32_t best;
     bool finished, onLast;
@@ -217,13 +224,10 @@ int raceRecount(int slot, uint16_t enter, uint16_t exit, int* rosterIdx) {
         // A pass that was counted already keeps its own time (the receiver
         // timed it to the reading; the record only to 40 ms): only the new
         // ones take the record's time. Within 400 ms is the same pass.
-        uint32_t had[256];
         int nh = 0;
-        for (int k = 0; nh < 256; k++) {
-            uint32_t t = rc.passTime(slot, k);
-            if (!t) break;
-            had[nh++] = t;
-        }
+        uint32_t t = 0;
+        for (int i = 0; i < rc.lapCount() && nh < kMost; i++)
+            if (rc.lap(i).slot == slot) had[nh++] = (t += rc.lap(i).lapMs);
         for (int i = 0, k = 0; i < found; i++) {
             while (k < nh && had[k] + 400 < at[i]) k++;
             if (k < nh && (had[k] > at[i] ? had[k] - at[i] : at[i] - had[k]) <= 400) at[i] = had[k];
@@ -374,43 +378,84 @@ static void onPass(const C5Pass& p) {
 }
 
 // All active slots in one message, 10 times a second, to admins only
-// (wsTelemetry). It only queues: a client with a few messages still waiting
-// (a slow or dead phone) skips this one, and the library drops new
-// messages for a client whose queue is full (it does not close it), so one
-// stale connection can't stop telemetry for everyone else.
+// (wsTelemetry). It only queues: a client with messages still on their way
+// (a slow or dead phone) skips this one and gets its readings with the next,
+// so one stale connection can't stop telemetry for everyone else.
+static constexpr int kTeleFrames = 16;   // 1.6 s of readings kept for that
+struct TeleFrame {
+    uint16_t v[MAX_ACTIVE];   // + 0x8000: in the gate
+    uint8_t  mic;
+};
+static TeleFrame teleRing[kTeleFrames];
+static uint32_t  teleNo = 0;           // the newest frame (loop() only)
+struct TeleNow {
+    uint32_t   ts;
+    bool       used[MAX_ACTIVE], mic;
+    C5SlotLive l[MAX_ACTIVE];
+};
+static TeleNow teleNow;
+
+static String teleJson(int missed) {
+    JsonDocument d;
+    d["type"] = "rssi_all";
+    d["ts"] = teleNow.ts;
+    JsonArray arr = d["p"].to<JsonArray>();
+    for (int s = 0; s < MAX_ACTIVE; s++) {
+        if (!teleNow.used[s]) continue;
+        const C5SlotLive& l = teleNow.l[s];
+        JsonObject o = arr.add<JsonObject>();
+        o["pilot"]    = s;
+        o["rssi"]     = l.filtered;
+        o["crossing"] = l.inside;
+        o["signal"]   = l.signal;
+        o["en"]       = l.enters;   // edge counters for the gate tones
+        o["ex"]       = l.exits;
+        if (!missed) continue;
+        // The readings of the frames this browser missed, oldest first.
+        JsonArray h = o["h"].to<JsonArray>();
+        for (int k = missed; k > 0; k--) h.add(teleRing[(teleNo - k) % kTeleFrames].v[s]);
+    }
+    if (teleNow.mic) {
+        d["mic"] = teleRing[teleNo % kTeleFrames].mic;
+        if (missed) {
+            JsonArray h = d["mich"].to<JsonArray>();
+            for (int k = missed; k > 0; k--) h.add(teleRing[(teleNo - k) % kTeleFrames].mic);
+        }
+    }
+    String s;
+    serializeJson(d, s);
+    return s;
+}
+
 static void sendTelemetry() {
     int admins, viewers;
     wsCounts(admins, viewers);
     if (!admins) return;   // only admins get it (wsTelemetry): don't build it for nobody
-    JsonDocument d;
-    d["type"] = "rssi_all";
-    d["ts"] = millis();
-    JsonArray arr = d["p"].to<JsonArray>();
+    bool any = false;
+    teleNow.ts = millis();
+    TeleFrame& f = teleRing[++teleNo % kTeleFrames];
     {
         Guard g;
-        for (int s = 0; s < MAX_ACTIVE; s++) {
-            if (!rosterValid(activePilots[s])) continue;
-            C5SlotLive l = c5Live(s);
-            JsonObject o = arr.add<JsonObject>();
-            o["pilot"]    = s;
-            o["rssi"]     = l.filtered;
-            o["crossing"] = l.inside;
-            o["signal"]   = l.signal;
-            o["en"]       = l.enters;   // edge counters for the gate tones
-            o["ex"]       = l.exits;
-        }
+        for (int s = 0; s < MAX_ACTIVE; s++) teleNow.used[s] = rosterValid(activePilots[s]);
     }
-    if (micOk()) d["mic"] = micPeak();   // loudest 20 ms since the last send (Calibration graph)
-    if ((!arr.size() && !micOk()) || !ws.count()) return;
-    String s;
-    serializeJson(d, s);
-    wsTelemetry(s);
+    for (int s = 0; s < MAX_ACTIVE; s++) {
+        f.v[s] = 0;
+        if (!teleNow.used[s]) continue;
+        const C5SlotLive& l = teleNow.l[s] = c5Live(s);
+        f.v[s] = l.signal ? (uint16_t)(l.filtered & 0x7FFF) | (l.inside ? 0x8000 : 0) : 0;
+        any = true;
+    }
+    teleNow.mic = micOk();
+    f.mic = teleNow.mic ? micPeak() : 0;   // loudest 20 ms since the last frame (Calibration graph)
+    if (!any && !teleNow.mic) return;
+    wsTelemetry(teleNo, kTeleFrames - 1, teleJson);
 }
 
 static uint32_t startWaitLeft(uint32_t now);
 static uint32_t readyLeft(uint32_t now);
 
 void sendC5Status() {
+    if (!ws.count()) return;   // nobody watching
     C5Status c = c5Status();
     ElrsStatus e = elrsStatus();
     JsonDocument d;
@@ -494,7 +539,14 @@ void sendC5Status() {
         uint32_t rl = readyLeft(now);
         if (rl) rs["ready"] = rl;
     }
-    wsJson(d);
+    String full, brief;
+    serializeJson(d, full);
+    // Viewers: the header's lamps and the race. The rest is for the settings
+    // tab, two thirds of the message, to every phone every second.
+    for (const char* k : {"fw", "gain", "records", "gaps", "bad", "sentMin", "fault", "rate", "links", "cand"}) d.remove(k);
+    for (const char* k : {"version", "bytes", "watch", "linkAge", "rdFilter", "rdIgn", "rxLost", "rdN", "rdAgo", "rdOn"}) el.remove(k);
+    serializeJson(d, brief);
+    wsStatus(full, brief);
 }
 
 // ── Timed race ─────────────────────────────────────────────────────────────
