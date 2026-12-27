@@ -31,9 +31,13 @@ bool writeFile(const BufPtr& b) {
     File f = LittleFS.open(kTmp, "w");
     if (!f) return false;
     size_t put = 0;
+    // By way of internal RAM: straight from PSRAM the flash driver writes it
+    // in many tiny steps, each of which stops both cores for a moment.
+    uint8_t piece[1024];
     while (put < b->len) {
-        size_t n = min((size_t)4096, b->len - put);
-        if (f.write(b->data + put, n) != n) break;
+        size_t n = min(sizeof piece, b->len - put);
+        memcpy(piece, b->data + put, n);
+        if (f.write(piece, n) != n) break;
         put += n;
     }
     f.close();
@@ -41,10 +45,15 @@ bool writeFile(const BufPtr& b) {
     return LittleFS.rename(kTmp, kFile);   // nobody else opens it
 }
 
-bool copyToSd(const BufPtr& b, const char* dest) {
+// r: the revision copied. A newer one saved meanwhile ends it: that one goes
+// into LittleFS first and is copied after. A large tournament takes the card
+// a while, and a power cut in that time brought back the version before.
+bool copyToSd(const BufPtr& b, const char* dest, uint32_t r) {
     size_t off = 0;
     while (off < b->len) {   // piece by piece: the card is free in between
-        size_t n = min((size_t)4096, b->len - off);
+        if (revNow != r && sdDueAt) return true;   // (the next one starts the file afresh)
+        // Each piece opens the file and finds its end again: not too small.
+        size_t n = min((size_t)16384, b->len - off);
         if (!sdAppendFile(kSdTmp, b->data + off, n, off == 0)) break;
         off += n;
     }
@@ -118,19 +127,24 @@ void service(uint32_t now) {
     // during a race (the card is the race's). A save meanwhile: copied next.
     uint32_t due = sdDueAt;
     if (!due || millis() - due < 2000) return;
+    // Saved again while the flash was being written: that one goes there
+    // first, too (the card is slower and the flash is what a restart reads).
+    if (revFile != revNow && !retryAt) return;
     {
         Guard g;
         if (raceCore.running() || raceCore.paused()) return;
     }
     BufPtr b;
+    uint32_t r;
     char dest[sizeof sdPath];
     {
         Lock l;
         b = cur;
+        r = revNow;
         memcpy(dest, sdPath, sizeof dest);
         if (sdDueAt == due) sdDueAt = 0;
     }
-    if (b && !copyToSd(b, dest)) Serial.println("[Tour] not copied to the SD card");
+    if (b && !copyToSd(b, dest, r)) Serial.println("[Tour] not copied to the SD card");
 }
 
 void flush(uint32_t ms) {

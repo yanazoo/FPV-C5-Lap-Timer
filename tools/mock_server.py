@@ -832,7 +832,7 @@ class Handler(SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
-            if not raw or len(raw) > 256 * 1024:
+            if not raw or len(raw) > 512 * 1024:
                 return self.reply({"ok": False, "reason": "size"}, 413)
             TOUR.clear()
             TOUR.update(d or {})

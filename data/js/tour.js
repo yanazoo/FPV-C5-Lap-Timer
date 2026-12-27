@@ -52,13 +52,32 @@ async function loadTour(){
   if(tourAgain){tourAgain=false;loadTour();}
   else if(!got&&tourFails++<4){clearTimeout(tourTimer);tourTimer=setTimeout(loadTour,1500*tourFails);}
 }
+// The timer keeps at most this much (tourstore::kMax). A tournament past it
+// could not be saved at all, and stopped there: the lap by lap times of the
+// oldest rounds are left out instead, a round at a time. Results, standings
+// and the best laps stay.
+var TOUR_MAX=512*1024;
+function tourBody(){
+  var b=JSON.stringify(tour||{}),n=0;
+  var over=()=>new Blob([b]).size>TOUR_MAX;
+  if(!tour||!over())return b;
+  for(var r of tour.rounds){
+    var had=false;
+    r.heats.forEach(h=>(h.res||[]).forEach(x=>{if(x.lt&&x.lt.length){x.lt=[];had=true;}}));
+    if(!had)continue;
+    n++;b=JSON.stringify(tour);
+    if(!over())break;
+  }
+  if(n)toast('📦 大会のデータが大きいため、古い '+n+' ラウンドのラップ明細を省いて保存します（結果はそのまま）',6000);
+  return b;
+}
 // A save that fails on the way is tried again (the same whole tournament, so
 // twice does no harm). Given up: back to what the timer has, or this page
 // would go on with a result nobody else knows of.
 async function saveTour(msg){
   // ?sd=: the timer's copy on the SD card, one file per tournament
   var sd=tour&&tour.created?'&sd=tourp_'+Math.floor(tour.created):'';
-  var url='/api/tour?token='+encodeURIComponent(authToken||'')+'&by='+PAGE_ID+sd,body=JSON.stringify(tour||{});
+  var url='/api/tour?token='+encodeURIComponent(authToken||'')+'&by='+PAGE_ID+sd,body=tourBody();
   var why='⚠️ 接続エラー',ok=false;
   tourSeq++;tourSaving++;
   for(var i=0;i<4&&!ok;i++){

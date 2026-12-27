@@ -12,7 +12,12 @@
 // and the browsers and the timer fell out of step.
 namespace tourstore {
 
-constexpr size_t kMax = 256 * 1024;
+// The most a tournament may be. 40 pilots with every setting at its largest
+// (8 to a heat, 7 going through, 5 lives, 8 minute heats) reaches about
+// 400 KB; past the limit every save failed and the tournament was stuck.
+// LittleFS (1.5 MB) holds it twice while saving. The web UI keeps under it
+// (TOUR_MAX in tour.js: the same number).
+constexpr size_t kMax = 512 * 1024;
 
 struct Buf {
     uint8_t* data;

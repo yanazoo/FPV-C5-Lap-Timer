@@ -518,7 +518,8 @@ function saveGlobalConfig(){
   localStorage.setItem('cooldownMs',String(cooldownMs));
   localStorage.setItem('sdLogMode',sdLogMode);
   fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({lapMode:lapMode==='immediate'?1:0,cooldownMs:cooldownMs,sdLogMode:sdLogModeInt(sdLogMode)})}).catch(()=>{});
+    body:JSON.stringify({lapMode:lapMode==='immediate'?1:0,cooldownMs:cooldownMs,sdLogMode:sdLogModeInt(sdLogMode)})})
+    .then(r=>{if(!r.ok)throw 0;}).catch(()=>toast('⚠️ 設定を保存できませんでした。もう一度お試しください',4000));
 }
 
 function saveGain(){

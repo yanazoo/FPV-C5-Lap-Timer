@@ -161,7 +161,7 @@ void sysLoop(uint32_t now) {
     if (!at || (int32_t)(now - at) < 0) return;
     restartAt = 0;
     Serial.println("[Sys] restarting");
-    tourstore::flush(3000);   // a tournament just saved, still on its way to the flash
+    tourstore::flush(10000);   // a tournament just saved, still on its way to the flash (a large one takes seconds)
     ws.closeAll(1001, "restart");
     if (netIsAp()) esp_wifi_deauth_sta(0);   // every phone on our access point
     else {
