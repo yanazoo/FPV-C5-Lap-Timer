@@ -1221,13 +1221,14 @@ details.adv summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top
 
 <!-- Format the SD card: every file goes, so ask for the password again. -->
 <div id="tourClearModal" class="modal-overlay" onclick="if(event.target===this)closeTourClear()">
-  <div class="modal-box" style="max-width:360px">
-    <h3>🏆 大会のヒート中です</h3>
+  <div class="modal-box" style="max-width:420px;max-height:92vh;overflow-y:auto">
+    <h3 id="tcTitle">🏆 大会のヒート中です</h3>
     <p id="tcHeat" style="color:var(--tx);font-size:13px"></p>
-    <div id="tcRows" class="tr-step" style="line-height:1.7;margin-bottom:6px"></div>
+    <div id="tcRows" class="tr-step" style="line-height:1.5;margin-bottom:6px"></div>
+    <div id="tcNote" class="tr-step"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
-      <button id="tcNext" onclick="tourClearNext()" class="btn-success">✓ 結果を取り込んで次のヒートへ</button>
-      <button onclick="tourClearRedo()" class="btn-secondary">🔁 クリアしてこのヒートをやり直す</button>
+      <button id="tcNext" onclick="tcGo()" class="btn-success">✓ 結果を取り込んで次のヒートへ</button>
+      <button id="tcRedo" onclick="tourClearRedo()" class="btn-secondary">🔁 クリアしてこのヒートをやり直す</button>
       <button onclick="closeTourClear()" class="btn-secondary">キャンセル</button>
     </div>
   </div>
