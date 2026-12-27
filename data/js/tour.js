@@ -14,9 +14,9 @@
 var tour=null;          // the tournament, or null
 var tourDraft=null;     // the create form's choices
 var TOUR_RULES={laps:'周回数 → トータルタイム → ベストラップ',best:'最速ラップ',c3:'連続 3 周のベスト'};
-// A heat: 3-10 laps, or the laps flown in 1-8 minutes (keys "l<laps>" / "t<seconds>").
+// A heat: 3-10 laps, or the laps flown in 1-8 minutes, 1.5 too (keys "l<laps>" / "t<seconds>").
 var TOUR_RACES=[3,4,5,6,7,8,9,10].map(n=>({k:'l'+n,t:n+' 周',laps:n}))
-  .concat([1,2,3,4,5,6,7,8].map(m=>({k:'t'+m*60,t:m+' 分間の周回数',sec:m*60})));
+  .concat([1,1.5,2,3,4,5,6,7,8].map(m=>({k:'t'+m*60,t:(m===1.5?'1.5 分間（90 秒）':m+' 分間')+'の周回数',sec:m*60})));
 
 var PAGE_ID=1+Math.floor(Math.random()*4e9);   // this page, in the saves it makes
 var tourRev=0;          // the timer's number for the version here
