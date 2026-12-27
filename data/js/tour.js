@@ -660,6 +660,7 @@ function tProgressHtml(){
   h+='<div class="tr-step" style="margin-bottom:8px">'+(r.kind==='qual'?'予選 '+r.no+' / '+tour.cfg.quals+'：全員が飛び、'+TOUR_RULES[tour.cfg.rule]+'で順位を決めます。'
     :r.kind==='final'?'決勝：残り '+alive+' 人。':'ラウンド '+r.no+'：残り '+alive+' 人。ライフが同じ人どうしで組んでいます。')+'</div>';
   if(r.heats.some((x,hi)=>tCanAbs(ri,hi)))h+='<div class="tr-step" style="margin-bottom:8px">✋ 組み合わせを変えるときは、入れ替えたい 2 人を順にタップ（別のヒートどうしでも OK。飛んだヒートとレース画面に設定中のヒートは入れ替えられません）。飛べない人は「欠場」（ライフ −1。もう一度押すと戻せます）。レース画面に設定中のヒートも、スタート前（やり直すときは「クリア」のあと）なら「欠場」を付け外しできます。残りが勝ち上がり人数以下なら「不戦勝で決める」でレースなしで進めます</div>';
+  if(isAuthed)h+='<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button id="tRoundSayBtn" class="btn-secondary" title="このラウンドの全ヒートの組み合わせを読み上げます" onclick="tourSayRound('+ri+')">'+tRoundSayText()+'</button></div>';
   r.heats.forEach((x,hi)=>{h+=tHeatHtml(ri,hi,hi===next);});
   h+='<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn-secondary" onclick="tourImgOpen()">🖼 画像（組み合わせ・結果）</button>'+(isAuthed?(tour.undo?'<button class="btn-secondary" onclick="tourUndo()">↩ 最後の取り込みを取り消す</button>':'')+'<button class="btn-secondary" onclick="tourQuit()">大会を終了</button>':'')+'</div>';
   if(isAuthed)h+='<div class="tr-step" style="margin-top:6px;text-align:right">💾 大会は保存するたびに SD カードにも写します（大会ごとに別のファイル）。タイマーから消えても、大会タブから選んで再開できます</div>';
@@ -807,6 +808,34 @@ function tCallLines(ri,hi){
   L.push('準備をお願いします。');
   return L;
 }
+// The round's heats read out, all of them: the organiser's announcement.
+// Pressed again while it is being said: stop.
+function tRoundLines(ri){
+  var r=tour.rounds[ri],L=[tRoundLabel(r).replace(/ /g,'')+'の組み合わせを発表します。'];
+  r.heats.forEach((h,hi)=>{
+    var here=tHere(h);if(!here.length)return;
+    if(h.bye){L.push('ヒート'+(hi+1)+'、'+here.map(id=>tSayName(id)+'さん').join('、')+'は、不戦勝です。');return;}
+    if(r.kind!=='final')L.push('ヒート'+(hi+1)+'。');
+    here.forEach(id=>L.push(tChanSay(tFreq(id))+'、'+tSayName(id)+'さん。'));
+  });
+  L.push('以上です。');
+  return L;
+}
+function tRoundSayText(){return sayingLines('round')?'⏹ 発表を止める':'📢 組み合わせを発表';}
+function tourSayRound(ri){
+  if(!tour||!isAuthed)return;
+  if(sayingLines('round'))stopLines('round');
+  else if(typeof speechSynthesis==='undefined'){toast('⚠️ このブラウザは読み上げができません');return;}
+  else if(raceRunning){toast('⚠️ レース中は発表できません（ラップの読み上げが止まるため）',4000);return;}
+  else{sayLines(tRoundLines(ri),'round');toast('📢 '+tRoundLabel(tour.rounds[ri])+'の組み合わせを読み上げます',3000);}
+  tRoundSayShow();
+}
+// The button follows the announcement (it ends, or a heat's call cuts it off).
+function tRoundSayShow(){
+  var b=document.getElementById('tRoundSayBtn'),t=b&&tRoundSayText();
+  if(b&&b.textContent!==t)b.textContent=t;
+}
+setInterval(tRoundSayShow,500);
 function tNextHeat(){
   var c=tour.cur;if(!c)return -1;
   return tour.rounds[c.r].heats.findIndex((x,i)=>i!==c.h&&!x.res);

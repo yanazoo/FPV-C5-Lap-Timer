@@ -302,8 +302,8 @@ function sayNow(text){
 }
 // Said now, line after line, in place of whatever was waiting or being said
 // (the countdown, a tournament heat called). No keepMs: never too old.
-function sayLines(lines){
-  speechQ=lines.map(t=>({text:t,at:Date.now()}));
+function sayLines(lines,key){
+  speechQ=lines.map(t=>({text:t,key:key,at:Date.now()}));
   var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
   speechCur=null;speechBusy=false;
   if(!busy){nextSpeech();return;}
@@ -311,6 +311,12 @@ function sayLines(lines){
   // Safari drops a speak() made in the same moment as cancel().
   speechBusy=true;speechBusyAt=Date.now();
   setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},IS_IOS?80:0);
+}
+// Lines said with this key: some still to come? / stop them.
+function sayingLines(key){return !!(speechCur&&speechCur.key===key)||speechQ.some(q=>q.key===key);}
+function stopLines(key){
+  speechQ=speechQ.filter(q=>q.key!==key);
+  var c=speechCur;if(c&&c.key===key){c.again=true;speechDone(c,true);}
 }
 // key: a waiting call with the same key is replaced (a pilot's lap still
 // waiting when their next one comes). When calls come faster than they can
