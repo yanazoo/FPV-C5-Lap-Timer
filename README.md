@@ -94,6 +94,22 @@ PC の Chrome / Edge で [Web 書き込みページ](https://yanazoo.github.io/F
 - 部品と配線、PlatformIO での書き込み、初期設定は [作り方](docs/BUILD.md) を見てください。
 - 書き込んだあとの更新は、タイマーの設定タブ「⬆️ ファーム更新」からもできます（[ファームの更新](docs/manual/update.md)）。
 
+## 動画
+
+画像を押すと YouTube が開きます。
+
+**初心者向けの使い方**：はじめてのFPV C5 Lap Timer｜接続から計測まで
+
+[![初心者向けの使い方](https://img.youtube.com/vi/W9dqsFDhcII/hqdefault.jpg)](https://youtu.be/W9dqsFDhcII)
+
+**全機能の解説**：FPV C5 Lap Timer 全機能ガイド
+
+[![全機能の解説](https://img.youtube.com/vi/k0m4nX4WqqA/hqdefault.jpg)](https://youtu.be/k0m4nX4WqqA)
+
+**タイマーの作り方**：FPV C5 Lap Timer の作り方｜配線と書き込み
+
+[![タイマーの作り方](https://img.youtube.com/vi/s94yQA-Gw-g/hqdefault.jpg)](https://youtu.be/s94yQA-Gw-g)
+
 ## ドキュメント
 
 | | |
