@@ -12,7 +12,23 @@
 > [!NOTE]
 > 🔰 **初めて使う人は「[はじめてガイド](docs/manual/beginner.md)」から。** 電源を入れてから 1 レース計るまでを、画面写真つきで順番に説明しています。
 
-### 最大 8 機を同時に計測
+## 動画
+
+画像を押すと YouTube が開きます。
+
+| **初心者向けの使い方** | **全機能の解説** | **タイマーの作り方** |
+|:---:|:---:|:---:|
+| <a href="https://youtu.be/W9dqsFDhcII"><img src="https://img.youtube.com/vi/W9dqsFDhcII/hqdefault.jpg" width="260" alt="初心者向けの使い方"></a> | <a href="https://youtu.be/k0m4nX4WqqA"><img src="https://img.youtube.com/vi/k0m4nX4WqqA/hqdefault.jpg" width="260" alt="全機能の解説"></a> | <a href="https://youtu.be/s94yQA-Gw-g"><img src="https://img.youtube.com/vi/s94yQA-Gw-g/hqdefault.jpg" width="260" alt="タイマーの作り方"></a> |
+| はじめてのFPV C5 Lap Timer｜接続から計測まで | FPV C5 Lap Timer 全機能ガイド | FPV C5 Lap Timer の作り方｜配線と書き込み |
+
+[ELRS-NETpack](https://github.com/yanazoo/elrs-netpack)（タイマーと WiFi でつなぐ netpack）の動画：
+
+| **netpack の紹介** | **netpack の作り方** |
+|:---:|:---:|
+| <a href="https://youtu.be/xqHjiv-NJxo"><img src="https://img.youtube.com/vi/xqHjiv-NJxo/hqdefault.jpg" width="260" alt="netpack の紹介"></a> | <a href="https://youtu.be/gVAyy5HO1og"><img src="https://img.youtube.com/vi/gVAyy5HO1og/hqdefault.jpg" width="260" alt="netpack の作り方"></a> |
+| Wi-Fiをもっと遠くまで｜FPV C5 Lap Timer × netpack 紹介 | netpack（ELRS-NETpack）の作り方｜配線から設定まで |
+
+## 最大 8 機を同時に計測
 
 - **受信機 1 台で、最大 8 機のドローンを同時に計測**できます（8 チャンネル。各機の VTX の電波を周波数で見分けます）。
 - 機体側には何も載せないので、**いつもの機体のまま 8 人でレース**ができます。トランスポンダーやビーコンの準備は不要です。
@@ -93,22 +109,6 @@ PC の Chrome / Edge で [Web 書き込みページ](https://yanazoo.github.io/F
 
 - 部品と配線、PlatformIO での書き込み、初期設定は [作り方](docs/BUILD.md) を見てください。
 - 書き込んだあとの更新は、タイマーの設定タブ「⬆️ ファーム更新」からもできます（[ファームの更新](docs/manual/update.md)）。
-
-## 動画
-
-画像を押すと YouTube が開きます。
-
-**初心者向けの使い方**：はじめてのFPV C5 Lap Timer｜接続から計測まで
-
-[![初心者向けの使い方](https://img.youtube.com/vi/W9dqsFDhcII/hqdefault.jpg)](https://youtu.be/W9dqsFDhcII)
-
-**全機能の解説**：FPV C5 Lap Timer 全機能ガイド
-
-[![全機能の解説](https://img.youtube.com/vi/k0m4nX4WqqA/hqdefault.jpg)](https://youtu.be/k0m4nX4WqqA)
-
-**タイマーの作り方**：FPV C5 Lap Timer の作り方｜配線と書き込み
-
-[![タイマーの作り方](https://img.youtube.com/vi/s94yQA-Gw-g/hqdefault.jpg)](https://youtu.be/s94yQA-Gw-g)
 
 ## ドキュメント
 
