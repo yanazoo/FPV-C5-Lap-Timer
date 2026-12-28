@@ -19,7 +19,12 @@ gate::Tracker     trackers[8];
 uint16_t          curMhz[8];
 volatile uint32_t lastSampleMs[8];
 volatile uint32_t counts[8];
-volatile uint16_t enterCounts[8], exitCounts[8];
+volatile uint16_t enterCounts[8], exitCounts[8];   // the ones heard (tones)
+gate::ToneGate    tones[8];
+volatile uint32_t cooldown = 3000;
+// Manual laps on their way to tones[] (under mux).
+uint32_t          manualTs[8];
+uint8_t           manualMask = 0;
 volatile uint16_t rates[8];
 // Online and state as the link task last saw them (under mux). Asked from
 // another task, c5.online(micros()) read micros() first; the link task
@@ -92,6 +97,14 @@ void record(uint8_t slot, uint16_t v) {
     if (t > recEnd) recEnd = t;
 }
 
+// A time on the C5's clock, mapped by c5host onto micros(), moved onto
+// millis() so the race logic works on one clock. A time mapped a moment
+// past now is now (not 71 minutes ago).
+uint32_t usToMs(uint32_t us) {
+    int32_t agoUs = (int32_t)(micros() - us);
+    return millis() - (agoUs > 0 ? (uint32_t)agoUs / 1000 : 0);
+}
+
 void onSample(void*, const c5host::Sample& s) {
     if (s.slot >= 8) return;
     lastSampleMs[s.slot] = millis();
@@ -102,15 +115,11 @@ void onSample(void*, const c5host::Sample& s) {
     bool passEnded = trackers[s.slot].push(s.rssi, s.timeUs, &passUs, &peak);
     record(s.slot, trackers[s.slot].filtered());
     bool isInside = trackers[s.slot].inside();
-    if (!wasInside && isInside) enterCounts[s.slot] = enterCounts[s.slot] + 1;
-    if (wasInside && !isInside) exitCounts[s.slot] = exitCounts[s.slot] + 1;
+    if (!wasInside && isInside && tones[s.slot].enter(usToMs(s.timeUs), cooldown))
+        enterCounts[s.slot] = enterCounts[s.slot] + 1;
     if (!passEnded) return;
-    // The peak's time on the C5's clock, mapped by c5host onto micros();
-    // move it onto millis() so the race logic works on one clock. A peak
-    // mapped a moment past now is now (not 71 minutes ago).
-    int32_t agoUs = (int32_t)(micros() - passUs);
-    uint32_t agoMs = agoUs > 0 ? (uint32_t)agoUs / 1000 : 0;
-    C5Pass p = {s.slot, millis() - agoMs, peak};
+    C5Pass p = {s.slot, usToMs(passUs), peak};
+    if (tones[s.slot].leave(p.tsMs, cooldown)) exitCounts[s.slot] = exitCounts[s.slot] + 1;
     xQueueSend(passQ, &p, 0);   // never block the UART reader
 }
 
@@ -126,6 +135,10 @@ void applyConfig() {
     memcpy(en, wantEnter, sizeof en);
     memcpy(ex, wantExit, sizeof ex);
     cfgDirty = gainDirty = resetReq = false;
+    uint32_t manual[8];
+    uint8_t manualNow = manualMask;
+    memcpy(manual, manualTs, sizeof manual);
+    manualMask = 0;
     portEXIT_CRITICAL(&mux);
 
     uint32_t now = millis();
@@ -144,7 +157,7 @@ void applyConfig() {
         pendSlots = false;
         if (c5.setSlots(pendMhz)) {
             for (int i = 0; i < 8; i++)
-                if (pendMhz[i] != curMhz[i]) trackers[i].reset();
+                if (pendMhz[i] != curMhz[i]) trackers[i].reset(), tones[i].reset();
             memcpy(curMhz, pendMhz, sizeof curMhz);
             lastSlotsMs = now;
             slotsEverSent = true;
@@ -158,7 +171,9 @@ void applyConfig() {
     }
     if (gDirty) c5.setGain(gain);
     if (reset)
-        for (auto& t : trackers) t.reset();
+        for (int i = 0; i < 8; i++) trackers[i].reset(), tones[i].reset();
+    for (int i = 0; i < 8; i++)
+        if (manualNow & (1u << i)) tones[i].pass(manual[i]);
 }
 
 // Log the C5 leaving SCAN (and coming back) with the channels it had and
@@ -255,6 +270,16 @@ void c5SetGain(int gain) {
     portENTER_CRITICAL(&mux);
     wantGain = constrain(gain, 0, c5host::kMaxGain);
     gainDirty = true;
+    portEXIT_CRITICAL(&mux);
+}
+
+void c5SetCooldown(uint32_t ms) { cooldown = ms; }
+
+void c5NoteManualPass(int slot, uint32_t tsMs) {
+    if (slot < 0 || slot >= 8) return;
+    portENTER_CRITICAL(&mux);
+    manualTs[slot] = tsMs;
+    manualMask |= (uint8_t)(1u << slot);
     portEXIT_CRITICAL(&mux);
 }
 

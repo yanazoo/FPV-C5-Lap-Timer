@@ -1174,8 +1174,13 @@ if __name__ == "__main__":
                 cr = v > 350
                 c = EDGES.setdefault(s, {"cr": False, "en": 0, "ex": 0})
                 if cr != c["cr"]:   # the gate tones follow these counters (as src/race.cpp)
-                    c["en" if cr else "ex"] = (c["en" if cr else "ex"] + 1) & 0xFFFF
                     c["cr"] = cr
+                    if cr:   # none within the cooldown (gate::ToneGate, on the entry's time)
+                        c["on"] = t - c.get("last", -1e9) >= state["settings"].get("cooldownMs", 3000) / 1000
+                        if c["on"]:
+                            c["last"] = t
+                    if c.get("on"):
+                        c["en" if cr else "ex"] = (c["en" if cr else "ex"] + 1) & 0xFFFF
                 p.append({"pilot": s, "rssi": v, "crossing": cr, "signal": True, "en": c["en"], "ex": c["ex"]})
             loud = time.monotonic() < MIC_LOUD["until"]
             lvl = MIC_LOUD["lvl"] if loud else 36 + (n * 7) % 9

@@ -79,9 +79,80 @@ uint16_t passProfile(double tSec, const std::vector<double>& peaks) {
     return (uint16_t)(v > 1023 ? 1023 : v);
 }
 
+// Eight pilots through the gate at the same moment, every 10 s, each seen
+// again 1 s later (a turn next to the gate): laps and entry / exit tones,
+// wired as in src/c5_link.cpp and src/race.cpp.
+struct Eight {
+    gate::Tracker tr[8];
+    gate::ToneGate tone[8];
+    race::Core race;
+    uint32_t cooldown = 3000;
+    int enters[8] = {}, exits[8] = {}, laps[8] = {}, crossings[8] = {}, unlike = 0;
+};
+
+void onEight(void* ctx, const c5host::Sample& s) {
+    Eight& e = *(Eight*)ctx;
+    uint32_t at;
+    uint16_t peak;
+    bool was = e.tr[s.slot].inside();
+    bool ended = e.tr[s.slot].push(s.rssi, s.timeUs, &at, &peak);
+    if (!was && e.tr[s.slot].inside()) {
+        e.crossings[s.slot]++;
+        e.enters[s.slot] += e.tone[s.slot].enter(s.timeUs / 1000, e.cooldown);
+    }
+    if (!ended) return;
+    bool heard = e.tone[s.slot].leave(at / 1000, e.cooldown);
+    race::PassResult r;
+    bool lap = e.race.pass(s.slot, s.slot, at / 1000, peak, &r);
+    e.exits[s.slot] += heard, e.laps[s.slot] += lap, e.unlike += heard != lap;
+}
+
+void testEight(uint32_t cooldown, int perRound) {
+    Eight e;
+    e.cooldown = e.race.cooldownMs = cooldown;
+    c5host::Link link(writeToC5, onEight, &e);
+    const uint16_t slots[8] = {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917};
+    CHECK(link.setSlots(slots));
+    for (auto& t : e.tr) t.setThresholds(400, 300);
+    uint32_t hostUs = 5000000;
+    link.begin(hostUs);
+    auto st = statusLine("S,0,15,ERR_FREQ,8");
+    link.feed(st.data(), st.size(), hostUs);
+    link.tick(hostUs);   // sends the slot list
+    st = statusLine("S,0,15,SCAN,8");
+    link.feed(st.data(), st.size(), hostUs);
+    e.race.start(hostUs / 1000);
+    std::vector<double> peaks;
+    for (int i = 0; i < 12; i++) peaks.push_back(5 + i * 10), peaks.push_back(6 + i * 10);
+    for (uint32_t ms = 0; ms < 125000; ++ms) {
+        uint32_t t0 = 77000000u + ms * 1000u;
+        std::vector<uint8_t> r = {0xA5, 7 + 8 * 4, 'M', (uint8_t)ms, (uint8_t)t0, (uint8_t)(t0 >> 8),
+                                  (uint8_t)(t0 >> 16), (uint8_t)(t0 >> 24), 0xFF};
+        for (int s = 0; s < 8; s++) {
+            uint16_t v = passProfile(ms / 1000.0, peaks), dt = (uint16_t)(s * 120);
+            r.push_back((uint8_t)v), r.push_back((uint8_t)(v >> 8));
+            r.push_back((uint8_t)dt), r.push_back((uint8_t)(dt >> 8));
+        }
+        r.push_back(crc8(r.data() + 1, r.size() - 1));
+        uint32_t now = hostUs + ms * 1000u + 1800;
+        link.feed(r.data(), r.size(), now);
+        if (ms % 5 == 0) link.tick(now);
+    }
+    CHECK(link.counters().badRecords == 0 && e.unlike == 0);
+    for (int s = 0; s < 8; s++) {
+        CHECK(e.crossings[s] == 24 && e.laps[s] == 12 * perRound);
+        CHECK(e.enters[s] == 12 * perRound && e.exits[s] == 12 * perRound);
+    }
+    printf("8 pilots at once, cooldown %u ms: each %d crossings, %d laps, %d entry and %d exit tones\n",
+           (unsigned)cooldown, e.crossings[7], e.laps[7], e.enters[7], e.exits[7]);
+}
+
 }  // namespace
 
 int main() {
+    testEight(3000, 1);   // the second look 1 s later: no lap, no sound
+    testEight(500, 2);    // a short cooldown: both count, both are heard
+    sent.clear();
     c5host::Link link(writeToC5, onSample, nullptr);
     for (auto& t : rx.tr) t.setThresholds(400, 300);
     for (auto& d : rx.ref) d.setThresholds(400, 300);

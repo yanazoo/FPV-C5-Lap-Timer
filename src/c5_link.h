@@ -36,7 +36,8 @@ struct C5SlotLive {
     uint16_t enters;    // gate entries / exits seen so far (wrap around):
     uint16_t exits;     // the web UI plays its tones from these, so a
                         // crossing shorter than the telemetry interval
-                        // still beeps
+                        // still beeps. Those within the cooldown after a
+                        // pass are left out: no lap, no sound
 };
 
 void c5Begin();
@@ -44,6 +45,10 @@ void c5Begin();
 // the link task. A slot whose frequency changes restarts its detector.
 void c5Configure(const uint16_t mhz[8], const uint16_t enter[8], const uint16_t exit[8]);
 void c5SetGain(int gain);
+// The settings' cooldown, for the tones (enters / exits), and a manual lap
+// that counted: the cooldown runs from it too.
+void c5SetCooldown(uint32_t ms);
+void c5NoteManualPass(int slot, uint32_t tsMs);
 void c5ResetDetectors();             // race start
 bool c5PopPass(C5Pass* out);
 // RSSI recorded during the race (see c5_link.cpp): start (fresh: a new race,
