@@ -518,7 +518,7 @@ void sendC5Status() {
             el["rdAgo"] = rd.heardAgoMs / 1000;
             el["rdOn"]  = rd.heardOn;
         }
-        if (rd.pace >= 0) el["pace"] = rd.pace;
+        el["pace"] = rd.pace;
         if (rd.answers >= 0) el["rdAns"] = rd.answers;
     }
     pilotLinkToJson(el, d["links"].to<JsonArray>(), d["cand"].to<JsonArray>());
