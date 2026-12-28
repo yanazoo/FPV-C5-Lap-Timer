@@ -70,6 +70,7 @@ void applyGateConfig() {
     }
     c5Configure(mhz, en, ex);
     c5SetGain(settings.gain);
+    c5SetCooldown(settings.cooldownMs);
     elrsConfigChanged();
 }
 
@@ -336,7 +337,8 @@ String raceClear() {
     return String(resp);
 }
 
-static void onPass(const C5Pass& p) {
+// Returns whether the pass counted.
+static bool onPass(const C5Pass& p) {
     race::PassResult r;
     int ri;
     int positions[MAX_ACTIVE], laps[MAX_ACTIVE];
@@ -344,8 +346,8 @@ static void onPass(const C5Pass& p) {
     {
         Guard g;
         ri = activePilots[p.slot];
-        if (!rosterValid(ri)) return;   // nobody in this slot
-        if (!raceCore.pass(p.slot, ri, p.tsMs, p.peak, &r)) return;
+        if (!rosterValid(ri)) return false;   // nobody in this slot
+        if (!raceCore.pass(p.slot, ri, p.tsMs, p.peak, &r)) return false;
         for (int s = 0; s < MAX_ACTIVE; s++) positions[s] = raceCore.position(s), laps[s] = raceCore.laps(s);
         // Copied under the lock: the web task may edit or delete the pilot meanwhile.
         strlcpy(name, roster[ri].name, sizeof name);
@@ -375,6 +377,7 @@ static void onPass(const C5Pass& p) {
     for (int s = 0; s < MAX_ACTIVE; s++)
         if (s != p.slot && positions[s] > 0) elrsPosition(s, laps[s], positions[s]);
     if (r.justFinished) elrsPilotDone(p.slot, positions[p.slot], r.totalMs);
+    return true;
 }
 
 // All active slots in one message, 10 times a second, to admins only
@@ -893,7 +896,7 @@ void raceLoop() {
         for (int s = 0; s < MAX_ACTIVE; s++)
             if (pending & (1u << s)) {
                 Serial.printf("[Race] slot %d manual lap\n", s);
-                onPass(C5Pass{(uint8_t)s, at[s], 0});
+                if (onPass(C5Pass{(uint8_t)s, at[s], 0})) c5NoteManualPass(s, at[s]);
             }
     }
     uint32_t now = millis();

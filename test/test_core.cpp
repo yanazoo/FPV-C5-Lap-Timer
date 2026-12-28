@@ -250,6 +250,47 @@ void testFindPasses() {
     CHECK(gate::findPasses(v, 60, 40, 285, 265, t, pk, 1) == 1);
 }
 
+// The entry / exit tones follow the cooldown, exactly as the laps do.
+void testToneGate() {
+    {   // a pass, a second look at the same gate, the next lap (3 s)
+        gate::ToneGate g;
+        CHECK(g.enter(1000, 3000) && g.leave(1200, 3000));
+        CHECK(!g.enter(2000, 3000) && !g.leave(2100, 3000));   // both silent
+        CHECK(!g.enter(4100, 3000) && g.leave(4300, 3000));    // peak past it: the lap counts, heard
+        CHECK(g.enter(7300, 3000) && g.leave(7400, 3000));     // from the last one that counted
+        g.pass(9000);                                          // the manual lap button
+        CHECK(!g.enter(11000, 3000) && !g.leave(11100, 3000));
+        g.reset();                                             // a new race
+        CHECK(g.enter(11500, 3000) && g.leave(11600, 3000));
+        CHECK(!g.enter(12000, 500) && g.leave(12100, 500));    // the setting shortened
+    }
+    {   // the clock wrapping round (49 days)
+        gate::ToneGate g;
+        CHECK(g.enter(0xFFFFFF00u, 3000) && g.leave(0xFFFFFF80u, 3000));
+        CHECK(!g.enter(500, 3000) && !g.leave(600, 3000) && g.enter(3000, 3000));
+    }
+    // Random passes: an exit is heard when, and only when, the race counts it.
+    uint32_t seed = 7;
+    auto rnd = [&](uint32_t n) { return (seed = seed * 1103515245u + 12345u) / 65536u % n; };
+    for (uint32_t cd : {500u, 3000u, 8000u}) {
+        race::Core c;
+        c.cooldownMs = cd;
+        c.start(1000);
+        gate::ToneGate g;
+        uint32_t t = 1000;
+        int wrong = 0, heard = 0;
+        for (int i = 0; i < 3000; i++) {
+            uint32_t in = t + 1 + rnd(cd), peak = in + rnd(400);
+            t = peak + rnd(400);
+            race::PassResult r;
+            g.enter(in, cd);
+            bool tone = g.leave(peak, cd), lap = c.pass(0, 0, peak, 600, &r);
+            wrong += tone != lap, heard += tone;
+        }
+        CHECK(wrong == 0 && heard > 300 && heard < 3000);
+    }
+}
+
 // A pilot's passes replaced by those found again (race stopped).
 void testRaceReplaceSlot() {
     race::PassResult r;
@@ -1327,6 +1368,7 @@ int runTests() {
     testRaceHoleshot();
     testRaceDeleteLap();
     testFindPasses();
+    testToneGate();
     testRaceReplaceSlot();
     testRaceImmediatePauseFinish();
     testRaceLong();

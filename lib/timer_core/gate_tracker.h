@@ -38,6 +38,31 @@ private:
     uint32_t peakUs_ = 0;
 };
 
+// Which gate entries and exits are heard (the tones of the web UI, the
+// buzzer): none for cooldownMs after a pass, as the passes in that time
+// aren't laps either (race::Core::pass, the same rule on the same peak
+// times). One per pilot; times in ms.
+class ToneGate {
+public:
+    // The pilot came into the gate: heard?
+    bool enter(uint32_t ts, uint32_t cooldownMs) { return heard_ = over(ts, cooldownMs); }
+    // Left it, the pass's peak at ts: heard? An exit is heard whenever its
+    // entry was, and when the pass counts although the entry was too early.
+    bool leave(uint32_t ts, uint32_t cooldownMs) {
+        bool counts = over(ts, cooldownMs);
+        if (counts) pass(ts);
+        return counts || heard_;
+    }
+    // A pass from elsewhere (the manual lap button): the cooldown runs from it.
+    void pass(uint32_t ts) { last_ = ts, any_ = true; }
+    void reset() { any_ = heard_ = false; }
+
+private:
+    bool over(uint32_t ts, uint32_t cd) const { return !any_ || (int32_t)(ts - last_) >= (int32_t)cd; }
+    uint32_t last_ = 0;
+    bool any_ = false, heard_ = false;
+};
+
 // The passes in a recorded RSSI trace (the highest filtered reading of
 // each stepMs, 0 = nothing heard), with the tracker's rule: enter at
 // v >= enter, leave at v <= exit, the pass timed at its highest sample
