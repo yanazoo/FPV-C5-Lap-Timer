@@ -49,6 +49,7 @@ function rhBeep(ms,freq,vol,wave,fade){
   g.gain.exponentialRampToValueAtTime(0.00001,end+fade);
   o.connect(g);g.connect(actx.destination);
   o.start(t);o.stop(end+fade+0.02);
+  o.onended=()=>{o.disconnect();g.disconnect();};
 }
 function rhBeepAt(at,ms,freq,vol,wave,fade){setTimeout(()=>rhBeep(ms,freq,vol,wave,fade),at);}
 // Gate crossing pitch per channel: Ch1 440 Hz (A4) up in semitones to Ch8 659 Hz (E5).
@@ -94,7 +95,61 @@ var sfx={
   exit:  (slot)=>{rhBeep(35,chTone(slot),BEEP_VOL,'sawtooth',0.02);rhBeepAt(70,35,chTone(slot),BEEP_VOL,'sawtooth');}
 };
 
+// The fanfare before a tournament announcement (組み合わせの発表: 'all',
+// ヒートの呼び出し: 'call'): a synth. Notes: [Hz, start s, length s, level];
+// the last of a chord is its top note. 0 for the Hz: a drum.
+var chimeEnabled=localStorage.getItem('chime')!=='0';
+var CHIMES=(function(){
+  var ch=(fs,at,len)=>fs.map((f,i)=>[f,at,len,i===fs.length-1?1:0.5]);
+  return {
+    all:{ms:2000,vol:0.29,n:[[523.25,0,.1,1],[523.25,.13,.1,1],[523.25,.26,.1,1]].concat(ch([466.16,587.33,698.46],.42,.24),
+      ch([523.25,698.46,880],.7,.24),[[0,.98,.7,.9]],ch([523.25,659.25,783.99,1046.5],.98,1))},
+    call:{ms:950,vol:0.27,n:[[523.25,0,.09,1],[523.25,.12,.09,1],[0,.26,.7,.9]].concat(ch([523.25,659.25,783.99,1046.5],.26,.65))}
+  };
+})();
+var chimeOut=null;   // the one playing: {g (its volume), end}
+function chimeStop(){
+  var c=chimeOut;chimeOut=null;if(!c)return;
+  try{c.g.gain.setTargetAtTime(0,actx.currentTime,0.02);setTimeout(()=>c.g.disconnect(),200);}catch(e){}
+}
+// Plays it; returns how long to wait (ms) before speaking, 0: not played.
+function chimePlay(kind){
+  chimeStop();
+  if(!chimeEnabled)return 0;
+  ensureAudio();if(!actx)return 0;
+  try{
+    var C=CHIMES[kind],t0=actx.currentTime+0.05,out=actx.createGain(),lp=actx.createBiquadFilter();
+    out.gain.value=C.vol;out.connect(actx.destination);lp.type='lowpass';lp.frequency.value=4200;lp.connect(out);
+    var osc=(type,f,t,len,peak,drum)=>{
+      var o=actx.createOscillator(),g=actx.createGain();o.type=type;
+      g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+0.005);
+      if(drum){o.frequency.setValueAtTime(f*1.35,t);o.frequency.exponentialRampToValueAtTime(f,t+0.07);g.gain.exponentialRampToValueAtTime(0.0005,t+len);}
+      else{o.frequency.value=f;g.gain.setValueAtTime(peak,t+len-0.06);g.gain.linearRampToValueAtTime(0.0001,t+len);}
+      o.connect(g);g.connect(drum?out:lp);o.start(t);o.stop(t+len+0.02);
+      o.onended=()=>{o.disconnect();g.disconnect();};
+    };
+    C.n.forEach(n=>{var t=t0+n[1];
+      if(!n[0])[[1,1.5],[1.5,.6],[1.98,.35],[2.44,.2]].forEach(p=>osc('sine',98*p[0],t,n[2]/Math.sqrt(p[0]),p[1]*n[3],true));
+      else{[1,1.007,.993].forEach(r=>osc('sawtooth',n[0]*r,t,n[2],.36*n[3]));osc('sawtooth',n[0]/2,t,n[2],.2*n[3]);}
+    });
+    var me=chimeOut={g:out};
+    setTimeout(()=>{if(chimeOut===me){chimeOut=null;out.disconnect();}},C.ms+1000);
+    return C.ms+150;
+  }catch(e){return 0;}
+}
+function setChime(on){
+  chimeEnabled=!!on;try{localStorage.setItem('chime',on?'1':'0');}catch(e){}
+  if(on)testChime();else chimeStop();
+}
+function testChime(){
+  if(raceRunning){toast('⚠️ レース中は試聴できません');return;}
+  var was=chimeEnabled;chimeEnabled=true;chimePlay('all');chimeEnabled=was;
+}
+
+// Waiting calls: {text, key, at, keepMs}.
 var speechQ=[],speechBusy=false,speechWarmedUp=false;
+var speechBusyAt=0,speechMisses=0;
+var SPEECH_KEEP_MS=12000;   // a lap call older than this is old news
 // The utterance the queue is saying now: {u, text, at, softMs, hardMs}. Kept here
 // until it ends: an utterance nothing refers to can be dropped by the
 // browser before it has been said (and its onend never comes).
@@ -113,11 +168,32 @@ var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='
 // lap calls went missing.
 setInterval(()=>{
   if(typeof speechSynthesis==='undefined')return;
-  var c=speechCur;if(!c)return;
+  var c=speechCur;
+  if(!c){
+    // Marked busy with nothing being said (a step lost while the page was
+    // asleep), or calls left waiting: go on, or it stays silent for good.
+    if(speechBusy?Date.now()-speechBusyAt>1500:speechQ.length){speechBusy=false;nextSpeech();}
+    return;
+  }
   var el=Date.now()-c.at;
-  if(el>c.hardMs)speechDone(c,true);
-  else if(el>c.softMs&&!speechSynthesis.speaking&&!speechSynthesis.pending)speechDone(c,false);
+  // After a long session the engine can take a call and never start it (each
+  // one then took 6 s to give up, and those behind it were dropped). Reset it
+  // and say the same call again, once.
+  if(!c.started&&!IS_IOS&&el>4000)speechReset(c);
+  else if(el>c.hardMs)speechDone(c,true);
+  else if(el>c.softMs&&!speechSynthesis.speaking&&!speechSynthesis.pending){
+    // iPhone: call after call going quiet without having started. Only a
+    // tap can unlock speech again there: the next one does.
+    if(!c.started&&++speechMisses>=3){speechMisses=0;if(IS_IOS)speechWarmedUp=false;speechDone(c,true);return;}
+    speechDone(c,false);
+  }
 },200);
+function speechReset(c){
+  speechCur=null;speechBusy=true;speechBusyAt=Date.now();
+  try{speechSynthesis.cancel();speechSynthesis.resume();}catch(e){}
+  if(!c.again)speechQ.unshift({text:c.text,key:c.key,at:c.asked,keepMs:c.keepMs,again:true});
+  setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},300);
+}
 // No keep-alive (pause() + resume() on a long utterance) and no resume()
 // while something is being said: iOS, after a long session, can report
 // "paused" or "speaking" wrongly, and resume() then says the current
@@ -138,11 +214,13 @@ function speechBackFromSleep(){
   if(typeof speechSynthesis==='undefined')return;
   var away=hiddenAt?Date.now()-hiddenAt:0;hiddenAt=0;
   if(!IS_IOS&&away<3000)return;   // a quick look elsewhere on a PC: leave it
+  chimeStop();
   speechQ=[];speechCur=null;speechBusy=false;
   try{speechSynthesis.cancel();}catch(e){}
   if(IS_IOS)speechWarmedUp=false;
 }
 var cachedJaVoice=null;
+var voiceObj=null,voiceObjAt=0;   // looked up in the list again every minute (it is long on a phone)
 
 // The Japanese voice to speak with. A voice that is not on the device (an
 // online voice such as Chrome's "Google 日本語", or an iPhone voice that was
@@ -178,6 +256,11 @@ function pickJaVoice(){
 // looked up in the current list each time (an old voice object can stop
 // working after the list is reloaded).
 function getJaVoice(){
+  if(voiceObj&&cachedJaVoice&&Date.now()-voiceObjAt<60000)return voiceObj;
+  voiceObj=findJaVoice();voiceObjAt=Date.now();
+  return voiceObj;
+}
+function findJaVoice(){
   var vs=jaVoices();
   if(cachedJaVoice){
     var keep=vs.find(v=>v.name===cachedJaVoice);
@@ -238,14 +321,17 @@ function warmSpeech(){
     speechSynthesis.speak(u);speechWarmedUp=true;
   }catch(e){}
 }
+var readyUtter=null;
 function announceStart(then){
   var go=then||function(){};
+  chimeStop();
   if(typeof speechSynthesis==='undefined'||!voiceEnabled||announceMode==='none'||announceMode==='beep'){go();return;}
   speechWarmedUp=true;
   var done=false,started=performance.now(),poll=null,cap=null;
   function finish(){if(done)return;done=true;clearInterval(poll);clearTimeout(cap);go();}
   try{
-    var u=new SpeechSynthesisUtterance('レディ');
+    speechQ=[];   // the last race's calls still waiting
+    var u=readyUtter=new SpeechSynthesisUtterance('レディ');   // kept, or the browser may drop it unsaid
     u.lang='ja-JP';u.rate=speechRate;
     var jaVoice=getJaVoice();if(jaVoice)u.voice=jaVoice;
     u.onend=finish;u.onerror=finish;
@@ -265,35 +351,63 @@ function sayNow(text){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep'||typeof speechSynthesis==='undefined'){
     ensureAudio();sfx.tick();return;
   }
-  speechQ=[text];
-  var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
-  speechCur=null;speechBusy=false;
-  if(!busy){nextSpeech();return;}
-  try{speechSynthesis.cancel();}catch(e){}
-  // Safari drops a speak() made in the same moment as cancel().
-  speechBusy=true;
-  setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},IS_IOS?80:0);
+  sayLines([text]);
 }
-function speak(text){
+// Said now, line after line, in place of whatever was waiting or being said
+// (the countdown, a tournament heat called). No keepMs: never too old.
+// chime: 'all' / 'call', the fanfare first (none during a race).
+var sayWait=0;
+function sayLines(lines,key,chime){
+  clearTimeout(sayWait);
+  speechQ=lines.map(t=>({text:t,key:key,at:Date.now()}));
+  var busy=speechCur||speechSynthesis.speaking||speechSynthesis.pending;
+  // On iPhone the tap's silent word (warmSpeech) may still be going: the
+  // fanfare covers it, so let it end.
+  var quiet=IS_IOS&&!speechCur;
+  speechCur=null;speechBusy=false;
+  var wait=chime&&!raceRunning?chimePlay(chime):(chimeStop(),0);
+  if(!busy&&!wait){nextSpeech();return;}
+  if(busy&&!(wait&&quiet))try{speechSynthesis.cancel();}catch(e){}
+  // Safari drops a speak() made in the same moment as cancel().
+  // (speechBusyAt ahead: the watchdog leaves the fanfare alone)
+  speechBusy=true;speechBusyAt=Date.now()+wait;
+  sayWait=setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},wait||(IS_IOS?80:0));
+}
+// Lines said with this key: some still to come? / stop them.
+function sayingLines(key){return !!(speechCur&&speechCur.key===key)||speechQ.some(q=>q.key===key);}
+function stopLines(key){
+  if(chimeOut&&sayingLines(key)&&!speechCur){chimeStop();clearTimeout(sayWait);speechBusy=false;}   // still in the fanfare
+  speechQ=speechQ.filter(q=>q.key!==key);
+  var c=speechCur;if(c&&c.key===key){c.again=true;speechDone(c,true);}
+}
+// key: a waiting call with the same key is replaced (a pilot's lap still
+// waiting when their next one comes). When calls come faster than they can
+// be said, the oldest go: the new ones used to be dropped, and what was
+// heard ran half a minute behind.
+function speak(text,key,keepMs){
   if(!voiceEnabled||announceMode==='none'||announceMode==='beep')return;
   if(typeof speechSynthesis==='undefined')return;
   // The same call twice in a row (one lap reaching this page twice): once.
-  if((speechCur&&speechCur.text===text)||speechQ.indexOf(text)>=0)return;
-  if(speechQ.length<8)speechQ.push(text);
+  if((speechCur&&speechCur.text===text)||speechQ.some(q=>q.text===text))return;
+  if(key)speechQ=speechQ.filter(q=>q.key!==key);
+  speechQ.push({text:text,key:key,at:Date.now(),keepMs:keepMs||SPEECH_KEEP_MS});
+  // (a heat being called stays whole)
+  if(speechQ.length>8){var i=speechQ.findIndex(q=>q.keepMs);speechQ.splice(i,1);}
   if(!speechBusy)nextSpeech();
 }
 // The current utterance c is over (ended, failed, went quiet or hung).
 function speechDone(c,cancel){
   if(speechCur!==c)return;   // an older utterance: not the queue's business
-  speechCur=null;
+  speechCur=null;speechBusyAt=Date.now();
   if(cancel){try{speechSynthesis.cancel();}catch(e){}}
   setTimeout(()=>{if(!speechCur){speechBusy=false;nextSpeech();}},cancel&&IS_IOS?80:60);
 }
 function nextSpeech(){
   if(speechCur)return;
+  while(speechQ.length&&speechQ[0].keepMs&&Date.now()-speechQ[0].at>speechQ[0].keepMs)speechQ.shift();
   if(!speechQ.length){speechBusy=false;return;}
-  speechBusy=true;
-  var text=speechQ.shift();
+  speechBusy=true;speechBusyAt=Date.now();
+  var q=speechQ.shift(),text=q.text;
   var u=new SpeechSynthesisUtterance(text);
   u.lang='ja-JP';u.rate=speechRate;
   var jaVoice=getJaVoice();
@@ -303,8 +417,9 @@ function nextSpeech(){
   // cancel and go on.
   var rate=Math.max(0.5,speechRate);
   var estMs=Math.max(900,text.length*200/rate);
-  var c={u:u,text:text,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
+  var c={u:u,text:text,key:q.key,asked:q.at,keepMs:q.keepMs,again:q.again,started:false,at:Date.now(),softMs:800,hardMs:Math.max(6000,estMs*2.5)};
   speechCur=c;
+  u.onstart=()=>{c.started=true;speechMisses=0;};
   u.onend=()=>speechDone(c,false);
   u.onerror=()=>speechDone(c,false);
   try{
@@ -353,6 +468,7 @@ function toggleVoice(){
       speechWarmedUp=true;
     }catch(e){}
   }else{
+    chimeStop();
     try{speechSynthesis.cancel();}catch(e){}
     speechQ=[];speechCur=null;speechBusy=false;
   }
@@ -362,6 +478,7 @@ function refreshVoiceBtns(){
     var el=document.getElementById(id);if(!el)return;
     el.checked=voiceEnabled;
   });
+  var c=document.getElementById('chimeToggle');if(c)c.checked=chimeEnabled;
 }
 
 // Browsers only allow sound after a tap or key press on the page. Unlock it

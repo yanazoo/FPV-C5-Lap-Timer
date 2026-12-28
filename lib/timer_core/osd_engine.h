@@ -58,6 +58,10 @@ constexpr int kRefreshRepeats = 2;   // extra bursts after a change
 // full clear). Clears matter as much as draws but nothing else repairs a lost
 // one once the clock stops, and they are rare, so they get more repeats.
 constexpr int kClearRepeats = 4;
+constexpr int kMaxOwed = 12;   // bursts owed to one recipient at most (see lateRefreshes)
+// A tick of the race clock goes before what else is due, unless that has been
+// due for this long (a channel too busy for all of it: neither may starve).
+constexpr uint32_t kClockFirstMs = 1000;
 // How long a row that was emptied is resent as spaces, in every burst.
 constexpr uint32_t kBlankKeepMs = 8000;
 constexpr uint32_t kRefreshMs = 200;
@@ -170,6 +174,13 @@ public:
 
     // Call every few tens of ms: race clock and delayed actions.
     void tick(uint32_t now);
+    // The same for a transport that paces (burstDone waits until there is room
+    // on the air): one recipient's burst a call, false when nothing is due. A
+    // new lap can go out between two bursts instead of after everything that
+    // is due, and repeats that are late by then are still owed (lateRefreshes).
+    // Not for one that takes everything at once: more would only pile up in a
+    // bridge that is behind.
+    bool step(uint32_t now);
 
     bool clockRunning() const { return clockRunning_; }
 
@@ -230,7 +241,9 @@ private:
     bool clockRunning_ = false;
     uint32_t clockBase_ = 0;
     char lastClock_[12] = "";
+    int  clockLeft_ = 0;   // recipients that still get this clock tick (step)
     bool lightClock_ = true;
+    bool paced_ = false;          // step() is in use, not tick()
     uint32_t lastFull_[kRecipients] = {};   // when each got its whole screen
     uint32_t clockDownSec_ = 0;   // timed race length, 0 = count up
     uint32_t stageToken_ = 0;     // bumped by stage / start / stop / clear
@@ -248,6 +261,9 @@ private:
     void flush(int r, bool hard = false, bool clockTick = false);
     // Only the race clock row (a light clock tick).
     void flushClock(int r);
+    bool runNext(uint32_t now);
+    void clockTick(int r, uint32_t now);
+    int  lateRefreshes(int r) const;
     void composeRow(int r, int row, char* line) const;
     void sendMsp(uint16_t func, const uint8_t* payload, size_t len);
 

@@ -15,10 +15,13 @@ static_assert(autoassign::kSlots == MAX_ACTIVE, "slot count");
 namespace {
 
 // Radios heard, by UID. Written by the ELRS task, read by raceLoop / web.
-constexpr int      kRadios      = 24;
+constexpr int      kRadios      = 48;      // the roster (40), the race director and some strangers
 constexpr uint32_t kCandidateMs = 60000;   // an unregistered radio is listed this long after last heard
 constexpr uint32_t kVtxAskMs    = 20000;   // ask a linked radio for its VTX this often
-constexpr uint8_t  kVtxAsks     = 3;       // and at most this many times
+// ... and at most this many times. More than a few: a radio whose goggles are
+// off has its ESP-NOW queue full of unanswered telemetry, and its backpack
+// drops the answer about every other time.
+constexpr uint8_t  kVtxAsks     = 10;
 struct Radio {
     bool             used;
     uint8_t          uid[6];
@@ -147,7 +150,7 @@ static bool raceBusy() {
 // two pilots swapping channels both move.
 static void applyRadioVtx() {
     if (!vtxAuto || !elrsLinkWatch() || raceBusy()) return;
-    struct New { uint8_t uid[6]; uint16_t mhz; int who; bool done; } got[kRadios];
+    struct New { uint8_t uid[6]; uint16_t mhz; int8_t who; bool done; } got[kRadios];
     int nGot = 0;
     portENTER_CRITICAL(&mux);
     for (Radio& r : radios)
@@ -159,7 +162,8 @@ static void applyRadioVtx() {
         }
     portEXIT_CRITICAL(&mux);
     if (!nGot) return;
-    int changed[kRadios], nChanged = 0;
+    int8_t changed[kRadios];   // roster indices (MAX_REGISTERED is 40)
+    int    nChanged = 0;
     {
         Guard g;
         uint8_t uids[MAX_REGISTERED][6], rd[6];
@@ -175,7 +179,7 @@ static void applyRadioVtx() {
             for (int i = 0; i < n; i++)
                 if (memcmp(uids[i], got[k].uid, 6) == 0) who = i, count++;
             if (count != 1 || roster[who].freqMhz == mhz) continue;
-            got[k].who = who;
+            got[k].who = (int8_t)who;
             want[who] = mhz;
         }
         for (int k = 0; k < nGot; k++) {
@@ -194,7 +198,7 @@ static void applyRadioVtx() {
             Serial.printf("[Link] pilot %d VTX %u -> %u MHz (from the radio)\n", who, roster[who].freqMhz, mhz);
             roster[who].freqMhz = mhz;
             saveRosterPilot(who);
-            changed[nChanged++] = who;
+            changed[nChanged++] = (int8_t)who;
         }
     }
     // Taken (or not to be taken): no longer new, unless a newer setting
@@ -370,21 +374,29 @@ void pilotLinkToJson(JsonObject el, JsonArray links, JsonArray cand) {
     }
     // Radios heard lately that are nobody's on the roster (nor the race
     // director's): candidates for a new pilot. Linked ones first.
-    Radio copy[kRadios];
+    struct Heard { uint8_t uid[6]; uint16_t vtx; uint8_t lq; bool on; uint16_t age; } copy[kRadios];
+    int      nCopy = 0;
     uint32_t at;
     portENTER_CRITICAL(&mux);
-    memcpy(copy, radios, sizeof copy);
     at = lastReportAt;
     now = millis();   // with the copy: no report in it is later (see pilotLinkLoop)
+    for (const Radio& r : radios) {
+        if (!r.used || now - r.heardAt > kCandidateMs) continue;
+        Heard& h = copy[nCopy++];
+        memcpy(h.uid, r.uid, 6);
+        h.vtx = r.vtx;
+        h.lq = r.link.lq;
+        h.on = autoassign::linked(r.link, now);
+        h.age = (uint16_t)((now - r.heardAt) / 1000);
+    }
     portEXIT_CRITICAL(&mux);
     // Seconds since the bridge last reported a radio (-1: never).
     el["linkAge"] = at ? (int)((now - at) / 1000) : -1;
     int listed = 0;
     for (int pass = 0; pass < 2 && listed < 8; pass++) {
-        for (const Radio& r : copy) {
-            if (!r.used || now - r.heardAt > kCandidateMs) continue;
-            bool on = autoassign::linked(r.link, now);
-            if (on != (pass == 0)) continue;
+        for (int k = 0; k < nCopy; k++) {
+            const Heard& r = copy[k];
+            if (r.on != (pass == 0)) continue;
             bool known = rdOn && memcmp(r.uid, rd, 6) == 0;
             for (int i = 0; i < n && !known; i++) known = memcmp(r.uid, uids[i], 6) == 0;
             if (known) continue;
@@ -392,10 +404,10 @@ void pilotLinkToJson(JsonObject el, JsonArray links, JsonArray cand) {
             uidTag(r.uid, tag);
             JsonObject o = cand.add<JsonObject>();
             o["tag"] = tag;
-            o["on"] = on;
-            o["lq"] = on ? r.link.lq : 0;
+            o["on"] = r.on;
+            o["lq"] = r.on ? r.lq : 0;
             if (r.vtx) o["vtx"] = r.vtx;
-            o["age"] = (now - r.heardAt) / 1000;
+            o["age"] = r.age;
             if (++listed >= 8) break;
         }
     }

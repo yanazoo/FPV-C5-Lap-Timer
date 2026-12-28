@@ -16,7 +16,7 @@ function wsConnect(){
     if(ev&&ev.code===4001){wsConn=null;showKicked();return;}
     setTimeout(()=>{wsRetry=Math.min(wsRetry*2,4000);wsConnect();},wsRetry);
   };
-  c.onmessage=e=>{wsLastMsg=performance.now();var d;try{d=JSON.parse(e.data);}catch(ex){return;}onMsg(d);};
+  c.onmessage=e=>{if(wsConn!==c)return;wsLastMsg=performance.now();var d;try{d=JSON.parse(e.data);}catch(ex){return;}onMsg(d);};
 }
 // Tell the timer who this browser is: a logged-in admin (token) gets RSSI
 // telemetry and keeps its connection; the timer takes its date from admins
@@ -39,11 +39,16 @@ function wsReconnectNow(){
   var m=document.getElementById('kickedModal');if(m)m.style.display='none';
   wsRetry=1000;wsConnect();
 }
-// The timer sends its status every second: three seconds of silence means
-// the connection is stuck (WiFi hiccup, phone woke from sleep). Reconnect
-// instead of showing a frozen race.
+// The timer sends its status every second: five seconds of silence means
+// the connection is stuck (WiFi hiccup, phone woke from sleep). Connect
+// anew instead of showing a frozen race; not after the old one has closed
+// (over a dead link the browser waits up to a minute for that).
 setInterval(()=>{
-  if(wsConn&&wsConn.readyState===1&&performance.now()-wsLastMsg>3000){try{wsConn.close();}catch(e){}}
+  var c=wsConn;if(!c)return;
+  var quiet=performance.now()-wsLastMsg;
+  if((c.readyState===1&&quiet>5000)||(c.readyState===0&&quiet>10000)){
+    wsDot.className='ws-dot disconnected';wsConnect();try{c.close();}catch(e){}
+  }
 },1000);
 // The timer's answer to hello: a token it doesn't know (it restarted, or the
 // login lapsed) leaves this tab a viewer.
@@ -78,11 +83,17 @@ function reconcileRace(r){
     onRaceClear();   // cleared elsewhere
   }
   var mine=slots.reduce((n,p)=>n+p.lapTimes.length,0);
-  if(epochChanged||mine!==r.laps)syncLaps();
+  // Not again for a number of laps the list has already been read at: it
+  // would only say the same (a count that can't agree had every browser
+  // fetch and redraw all the laps every second).
+  // Nor after a start or a clear, with no laps here or there: every browser
+  // asked in the same moment, which took all the connections the timer has
+  // (16), and the organiser's next step waited seconds for one.
+  if(!lapTimer&&((epochChanged&&(mine||r.laps))||(mine!==r.laps&&!(lapSynced&&lapSynced.epoch===r.epoch&&lapSynced.n===r.laps))))syncLaps();
 }
 
 function onMsg(d){
-  if(d.type==='tour_changed'){if(typeof loadTour==='function')loadTour();return;}
+  if(d.type==='tour_changed'){if(typeof tourChanged==='function')tourChanged(d);return;}
   if(d.type==='reload'){
     // An admin asked every page to reload: spread over a second or so, so
     // the timer isn't asked for every page at once.
@@ -121,11 +132,17 @@ function onMsg(d){
       activeSlotsLocal[pd.slot]=pd.rosterIdx;
       pushChart(p.id,p.rssi,p.crossing);
     });
-    buildRaceCards();slots.forEach(p=>updateRaceCard(p));
-    gotInit=true;
+    if(raceKey!==slotsKey())buildRaceCards();
+    if(gotInit&&calibKey!==slotsKey())buildCalibCards();
+    slots.forEach(p=>updateRaceCard(p));
+    // Connected again: what changed meanwhile.
+    rosterWant=d.rr;
+    if(gotInit&&d.rr!==undefined&&d.rr!==rosterRev)rosterSoon();
+    if(gotInit&&d.tourRev!==undefined&&window.tourAsked&&typeof tourChanged==='function')tourChanged({rev:d.tourRev});
     // The lap list is asked for only when the race has laps.
-    if(lapQueue||(d.pilots||[]).some(pd=>pd.lapCount>0))syncLaps();
+    if((d.pilots||[]).some(pd=>pd.lapCount>0)){if(gotInit)syncLapsSoon();else syncLaps();}
     else resetLaps();
+    gotInit=true;
     return;
   }
   if(d.type==='settings'){applySettings(d);return;}
@@ -157,8 +174,17 @@ function onMsg(d){
       activeSlotsLocal[pd.slot]=pd.rosterIdx;
       updateRaceCard(p);
     });
-    buildRaceCards();buildCalibCards();
-    loadRoster();
+    // Only what changed: rebuilding made the cards blink and emptied the
+    // calibration waveforms, and every browser read the whole roster again
+    // at every heat.
+    if(raceKey!==slotsKey())buildRaceCards();
+    if(calibKey!==slotsKey())buildCalibCards();
+    rosterWant=d.rr;
+    if(d.rr===undefined||d.rr!==rosterRev)rosterSoon();
+    else{
+      rosterData.forEach(r=>{r.activeSlot=activeSlotsLocal.indexOf(r.id);});
+      if(editingRosterId===null&&!editing('pane-config'))renderRoster();
+    }
     return;
   }
   if(d.type==='c5'){
@@ -172,7 +198,10 @@ function onMsg(d){
   if(d.type==='auto_assign'){if(isAuthed&&typeof onAutoAssign==='function')onAutoAssign(d);return;}
   if(d.type==='rssi_all'){
     noteServerTime(d.ts);
-    if(d.mic!==undefined&&typeof pushMic==='function')pushMic(d.mic);
+    // "h" / "mich": the readings of the messages this browser was too busy
+    // for (100 ms apart, before this one), so the waveform has no gaps.
+    if(typeof pushMic==='function'){(d.mich||[]).forEach(pushMic);if(d.mic!==undefined)pushMic(d.mic);}
+    if(activeTab==='calib')(d.p||[]).forEach(x=>(x.h||[]).forEach(v=>pushChart(x.pilot,v&0x7fff,v>>15)));
     (d.p||[]).forEach(x=>{x.type='rssi';x.ts=d.ts;onMsg(x);});
     return;
   }
@@ -210,7 +239,7 @@ function onMsg(d){
     return;
   }
   if(d.type==='lap'){
-    if(lapQueue){lapQueue.push(d);return;}   // the lap list is being fetched
+    if(lapSync)lapSync.live.push(d);   // the lap list on its way may not have it
     applyLap(d,false);
     return;
   }
@@ -218,7 +247,7 @@ function onMsg(d){
   if(d.type==='race_stage'){if(!raceRunning)showCountdown();return;}
   if(d.type==='race_clear'){recFull=false;onRaceClear();return;}
   if(d.type==='last_race_changed'){if(typeof rrLastChanged==='function')rrLastChanged(d);return;}
-  if(d.type==='laps_changed'){lapEpoch++;if(lapQueue)setTimeout(syncLaps,400);else syncLaps();return;}   // a lap was deleted
+  if(d.type==='laps_changed'){lapEpoch++;syncLapsSoon();return;}   // a lap was deleted
   if(d.type==='time_up'){toast('⏱ 時間切れ');return;}
   if(d.type==='race_start'){onRaceStart(d.ts);return;}
   if(d.type==='race_resume'){onRaceResume(d.ts);return;}
@@ -277,15 +306,31 @@ function renderWifiRssi(w){
 
 // tries: a request lost on the way (a busy WiFi) is asked for again; a page
 // left without its roster showed no pilots to pick.
+var rosterRev=null,rosterWant;   // the roster read, and the timer's (init, active_update "rr")
+var rosterTimer=0;
+// The roster changed: read it, viewers spread over a second or so (the timer
+// has 16 connections for every browser together).
+function rosterSoon(){
+  clearTimeout(rosterTimer);
+  rosterTimer=setTimeout(()=>loadRoster(),isAuthed?50:200+Math.random()*1300);
+}
+// The roster read, or the channels changed: the lists that show them.
+function rosterShow(){
+  if(editingRosterId===null)renderRoster();
+  applyActiveToSlots();
+  if(typeof tour!=='undefined'&&tour&&typeof renderTour==='function')renderTour();   // a VTX changed: the heats' channels
+}
+var rosterAsked=0,rosterGot=0;
 async function loadRoster(tries){
   try{
-    var r=await fetch('/api/pilots');if(!r.ok)throw 0;
-    rosterData=await r.json();
+    var want=rosterWant,me=++rosterAsked;
+    var list=await fetchT('/api/pilots',null,10000,r=>{if(!r.ok)throw 0;return r.json();});
+    if(me<rosterGot)return;   // asked for later, here sooner: that one is newer
+    rosterGot=me;rosterData=list;
+    rosterRev=want===undefined?null:want;
     rebuildRosterIndex();
-    if(editingRosterId===null)renderRoster();
-    applyActiveToSlots();
+    rosterShow();
     if(tries){buildRaceCards();buildCalibCards();}   // a late roster: show it
-    if(typeof tour!=='undefined'&&tour&&typeof renderTour==='function')renderTour();   // a VTX changed: the heats' channels
     if(typeof loadTour==='function'&&!window.tourAsked){window.tourAsked=true;loadTour();}   // the race tab's banner
   }catch(e){
     tries=tries||0;
@@ -345,7 +390,9 @@ async function loadAll(){
 // from it (init, lap, race_*, settings), so all browsers show the same
 // thing, including one opened or reconnected in the middle of a race.
 
-var lapQueue=null;   // laps that arrive while the lap list is being fetched
+var lapSync=null;     // the lap list being fetched: {live: laps that came meanwhile, again}
+var lapSynced=null;   // the last list read: {epoch, n}
+var lapSyncFails=0;
 
 // One lap, live (sound and voice) or replayed from the lap list (quiet).
 function applyLap(d,quiet){
@@ -372,27 +419,64 @@ function applyLap(d,quiet){
   // No lap tone: a lap is recorded as the pilot leaves the gate, so the
   // gate exit tone (RotorHazard style) marks it, and the voice calls it.
   // A best-lap fanfare (the same "piro" notes) is gone too.
-  speak(buildSpeech(p,p.lapCount,lapMs));
+  speak(buildSpeech(p,p.lapCount,lapMs),'lap'+p.id);
   checkFinished(p,d.finished);   // "…、フィニッシュ" after the lap time
 }
 
-// Take the race's laps from the timer and redraw them (after connecting or
-// reconnecting, which may be mid-race or after laps this browser missed).
+// The race's laps as a list [slot, ms, ts], oldest first, taken over in one
+// go. A pilot whose laps are shown already is left alone, so nothing blinks.
+function setLaps(list){
+  var by=slots.map(()=>[]),changed=false;
+  list.forEach(l=>{var ms=l[1]>0&&l[1]<=3600000?l[1]:0;if(by[l[0]])by[l[0]].push([ms,l[2]]);});
+  slots.forEach((p,s)=>{
+    var a=by[s];
+    if(a.length)p.lastTs=a[a.length-1][1];
+    if(p.lapCount===a.length&&p.lapTimes.length===a.length&&a.every((l,i)=>l[0]===p.lapTimes[i]))return;
+    changed=true;
+    if(a.length<p.lapTimes.length)p.done=false;
+    if(!a.length)p.lastTs=0;
+    p.lapCount=a.length;p.lapTimes=a.map(l=>l[0]);p.bestLapMs=0;p.cumulative=0;
+    var hs=lapMode==='holeshot';
+    p.rows=a.map((l,i)=>{
+      if(hs&&i===0)return {label:'HS',lapMs:l[0],cum:l[0]};
+      p.cumulative+=l[0];
+      if(l[0]&&(!p.bestLapMs||l[0]<p.bestLapMs))p.bestLapMs=l[0];
+      return {label:hs?i:i+1,lapMs:l[0],cum:p.cumulative};
+    });
+    updateRaceCard(p);renderLapRows(p);
+  });
+  if(changed)renderRanking();
+}
+// syncLaps() for what every browser hears in the same moment (a lap deleted,
+// the WiFi back): viewers each a little later, so they don't take all the
+// timer's connections at once.
+var lapTimer=0;
+function syncLapsSoon(){
+  clearTimeout(lapTimer);
+  lapTimer=setTimeout(()=>{lapTimer=0;syncLaps();},isAuthed?0:100+Math.random()*900);
+}
+// Take the race's laps from the timer (after connecting or reconnecting,
+// which may be mid-race or after laps this browser missed). Laps that come
+// in meanwhile are shown and called as always: they used to wait for the
+// list, and with a request lost on a busy WiFi the voice went silent.
 async function syncLaps(){
-  if(lapQueue)return;
-  lapQueue=[];
-  var epoch=lapEpoch,list=null;
-  try{var r=await fetch('/api/laps');if(r.ok)list=await r.json();}catch(e){}
-  var q=lapQueue;lapQueue=null;
-  if(list&&epoch===lapEpoch){   // no Start / Clear meanwhile
-    resetLaps();
-    var n={};
-    list.forEach(l=>{n[l.slot]=(n[l.slot]||0)+1;
-      applyLap({pilot:l.slot,lapTime:l.lapTime,lapCount:n[l.slot],ts:l.ts},true);});
-  }
-  q.forEach(d=>applyLap(d,false));
-  if(!list)setTimeout(syncLaps,2000);
-  else if(typeof rrLapsChanged==='function')rrLapsChanged();
+  if(lapSync){lapSync.again=true;return;}
+  var me=lapSync={live:[],again:false},epoch=lapEpoch,ep=seenEpoch,list=null;
+  try{list=await fetchT('/api/laps?c=1',null,10000,r=>r.ok?r.json():null);}catch(e){}
+  lapSync=null;
+  if(list){
+    lapSyncFails=0;
+    // (an older firmware: a list of objects)
+    var rows=Array.isArray(list)?list.map(l=>[l.slot,l.lapTime,l.ts]):list.laps,n=rows.length;
+    if(epoch===lapEpoch){   // no Start / Clear meanwhile
+      var last={};rows.forEach(l=>{last[l[0]]=l[2];});
+      me.live.forEach(d=>{if(!(last[d.pilot]>=d.ts))rows.push([d.pilot,d.lapTime||0,d.ts]);});
+      setLaps(rows);
+      lapSynced={epoch:ep,n:n};
+      if(typeof rrLapsChanged==='function')rrLapsChanged();
+    }
+    if(me.again)setTimeout(syncLaps,200);
+  }else setTimeout(syncLaps,Math.min(10000,2000*++lapSyncFails));
 }
 
 function setField(id,v){var e=document.getElementById(id);if(e&&document.activeElement!==e)e.value=v;}

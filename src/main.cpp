@@ -11,6 +11,7 @@
 #include <ESPmDNS.h>
 #include <LittleFS.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include "c5_link.h"
 #include "event_log.h"
 #include "data_model.h"
@@ -23,6 +24,7 @@
 #include "sd_store.h"
 #include "wifi_mgr.h"
 #include "sys_diag.h"
+#include "tour_store.h"
 #include "ws_handler.h"
 
 SemaphoreHandle_t gLock;
@@ -31,6 +33,13 @@ void setup() {
     Serial.begin(115200);
     Serial.println("\n[Web] FPV C5 Lap Timer");
     sysBootNote();
+    // Blocks of 512 bytes and more go to PSRAM (8 MB). The core's default is
+    // 4096: every JSON document (1 KB pieces), web response buffer and
+    // WebSocket message then came out of the internal RAM, which the WiFi
+    // driver, the TCP stack and the task stacks can't do without; many
+    // browsers fetching at once ran it down. What must be internal asks for
+    // it by name and is not affected; if one runs out, malloc uses the other.
+    if (psramFound()) heap_caps_malloc_extmem_enable(512);
     gLock = xSemaphoreCreateRecursiveMutex();
 
     loadAll();
@@ -41,6 +50,7 @@ void setup() {
     if (MDNS.begin(MDNS_NAME)) MDNS.addService("http", "tcp", 80);
 
     if (!LittleFS.begin(true)) Serial.println("[Web] LittleFS failed");
+    tourstore::begin();   // before the SD task, which writes it
     sdInit();
 
     c5Begin();
@@ -54,7 +64,7 @@ void setup() {
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "Content-Type");
     initWsHandler();
     registerHttpRoutes();
-    server.begin();
+    httpBegin();
     Serial.printf("[Web] HTTP started  roster=%d/%d\n", rosterCount, MAX_REGISTERED);
 }
 
@@ -68,7 +78,6 @@ void loop() {
     sysLoop(millis());
     raceLoop();
     notifyLoop(millis());
-    tourSdLoop(millis());
     logLoop();
     delay(2);
 }

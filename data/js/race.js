@@ -98,7 +98,11 @@ function applyActiveToSlots(){
 // A pilot on the slot, or (auto in races) one who left it with laps there.
 function slotInUse(p){return (p.rosterIdx>=0&&p.freq>0)||!!p.gone;}
 
+// What the cards are built from: the same, no need to build them again.
+var raceKey='',calibKey='';
+function slotsKey(){return JSON.stringify(slots.map(p=>[p.rosterIdx,p.name,p.freq,!!p.gone]));}
 function buildRaceCards(){
+  raceKey=slotsKey();
   var g=document.getElementById('pilotGrid');g.innerHTML='';
   var shown=0;
   slots.forEach(p=>{
@@ -125,7 +129,7 @@ function buildRaceCards(){
         +(p.gone?'':'<button class="lap-btn" id="rcLapBtn'+p.id+'" onclick="manualLap('+p.id+',this)" title="この時点でラップを記録します（管理者・レース中）">+LAP</button>')
 
       +'</div>'
-      +'<div class="lap-table-wrap">'
+      +'<div class="lap-table-wrap" onscroll="lapScroll(this,'+p.id+')">'
         +'<table class="lapTable"><thead><tr><th>周</th><th>タイム</th><th>累計</th></tr></thead>'
         +'<tbody id="lapBody'+p.id+'"></tbody></table>'
       +'</div>';
@@ -179,19 +183,27 @@ function lapRowEl(r,isBest,idx){
   tr.innerHTML='<td>'+r.label+'</td><td class="lap-time">'+fmt(r.lapMs)+'</td><td>'+fmt(r.cum)+'</td>';
   return tr;
 }
+// A card's lap list holds the newest rows; older ones come in as it is
+// scrolled down. With all of a long session's (up to 4000), every number that
+// changed on the screen cost a layout of them all: 3 frames a second on a
+// tablet.
+var LAP_ROWS=60;
+function lapRowsAdd(p,tbody,n){
+  var last=tbody.lastChild,i=last?+last.dataset.idx-1:p.rows.length-1,best=p.rows.length-1;
+  while(best>=0&&!(p.rows[best].lapMs>0&&p.rows[best].lapMs===p.bestLapMs&&p.rows[best].label!=='HS'))best--;
+  for(;n>0&&i>=0;n--,i--)tbody.appendChild(lapRowEl(p.rows[i],i===best,i));
+}
+function lapScroll(w,s){
+  var b=slots[s].el&&slots[s].el.body;
+  if(b&&w.scrollTop+w.clientHeight>w.scrollHeight-200)lapRowsAdd(slots[s],b,LAP_ROWS);
+}
 // Redraw a card's lap table from the slot's lap history (p.rows).
 function renderLapRows(p){
   var e=p.el,tbody=e?e.body:document.getElementById('lapBody'+p.id);
   if(!tbody)return;
+  var n=Math.max(LAP_ROWS,tbody.childElementCount);   // scrolled down: stay there
   tbody.innerHTML='';
-  var bestDone=false;
-  for(var i=p.rows.length-1;i>=0;i--){
-    var r=p.rows[i];
-    var isBest=!bestDone&&r.lapMs>0&&r.lapMs===p.bestLapMs&&r.label!=='HS';
-    if(isBest)bestDone=true;
-    tbody.appendChild(lapRowEl(r,isBest,i));
-  }
-  var last=p.rows[p.rows.length-1];
+  lapRowsAdd(p,tbody,n);
 }
 function addLapRow(p, lapMs, cumMs, quiet){
   var r={label:lapMode==='immediate'?p.lapCount:(p.lapCount===1?'HS':(p.lapCount-1)),lapMs:lapMs,cum:cumMs};
@@ -200,11 +212,16 @@ function addLapRow(p, lapMs, cumMs, quiet){
   if(!tbody)return;   // channel not shown on the race tab
   var isBest=(p.bestLapMs===lapMs&&lapMs>0);
   if(isBest)tbody.querySelectorAll('tr.best-row').forEach(r=>r.classList.remove('best-row'));
+  // One in, one out, unless someone is looking through the older ones.
+  if(tbody.childElementCount>=LAP_ROWS&&!tbody.closest('.lap-table-wrap').scrollTop)
+    while(tbody.childElementCount>=LAP_ROWS)tbody.removeChild(tbody.lastChild);
   tbody.insertBefore(lapRowEl(r,isBest,p.rows.length-1),tbody.firstChild);
   if(quiet)return;
   var card=e?e.card:document.getElementById('rc-'+p.id);
   card.classList.remove('flash');void card.offsetWidth;card.classList.add('flash');
-  card.addEventListener('animationend',()=>card.classList.remove('flash'),{once:true});
+  // One listener per card: on a hidden tab the animation never ends, and one
+  // per lap piled up.
+  if(!card._fl){card._fl=true;card.addEventListener('animationend',()=>card.classList.remove('flash'));}
 }
 // ── Deleting a wrong lap ────────────────────────────────────────────────
 // Tap a lap row (logged in): confirm, and the timer deletes that pass. Its
@@ -443,19 +460,28 @@ function stopRace(){
 async function clearAllLaps(){
   // Always ask the timer: it clears every browser (race_clear), even when
   // there are no laps yet (a stopped race with its clock still showing).
-  var hasData=slots.some(p=>p.lapCount>0);
+  var laps=()=>slots.some(p=>p.lapCount>0),hasData=laps(),done=sayWaiting(T_WAITING),j;
+  var send=()=>fetchT('/api/race/save',{method:'POST'},10000,async r=>r.ok?await r.json():null);
   try{
-    var r=await fetch('/api/race/save',{method:'POST'});
-    if(r.ok){
-      var j=await r.json();
+    try{j=await send();}
+    catch(e){
+      // No answer. The laps are gone (race_clear came): only the answer was
+      // lost. Sent again only while this page hears the timer and no race is
+      // on: the timer clears a race that is running, too, and the next one
+      // may have been started since.
+      if(hasData&&!laps()){done();return;}
+      if(raceRunning||waitH||countdownH||performance.now()<readyUntil||performance.now()-wsLastMsg>3000)throw e;
+      j=await send();
+    }
+    if(j){
       if(j.saved)toast('✅ レース結果をSDに保存しました');
       else if(j.reason==='off')toast('ℹ️ SDログOFF — 未保存のままクリアしました');
-      else if(j.reason==='empty'){if(hasData)toast('記録なし');}
+      else if(j.reason==='empty'){if(hasData&&laps())toast('記録なし');}
       else toast('⚠️ SDカードなし — 未保存のままクリアしました',3500);
     }
     else toast('⚠️ SD保存エラー');
-  }catch(e){toast('⚠️ 接続エラー — クリアできませんでした');return;}
-  onRaceClear();
+  }catch(e){done();toast('⚠️ 接続エラー — クリアできませんでした');return;}
+  done();onRaceClear();
 }
 // Clear from any browser (race_clear) or this one.
 function onRaceClear(){
@@ -508,7 +534,7 @@ function checkFinished(p,finished){
   if(finished){
     ensureAudio();sfx.finish();
     if(voiceEnabled&&announceMode!=='beep'&&announceMode!=='none'){
-      speak(getSpokenName(p)+'、フィニッシュ');   // after the lap call, through the queue
+      speak(getSpokenName(p)+'、フィニッシュ',null,30000);   // after the lap call, through the queue
     }
   }
 }

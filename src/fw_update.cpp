@@ -11,6 +11,7 @@
 #include "data_model.h"
 #include "race.h"
 #include "sys_diag.h"
+#include "tour_store.h"
 #include "wifi_mgr.h"
 #include "ws_handler.h"
 
@@ -213,7 +214,7 @@ void updateTask(void*) {
     url = base + kFsAsset;
     r = HTTP_UPDATE_FAILED;
     if (getFinal(url, nullptr, e, sizeof e) == 200) {
-        LittleFS.end();
+        tourstore::fsEnd();
         NetworkClientSecure tls;
         useRootStore(tls);
         r = httpUpdate.updateSpiffs(tls, url);
@@ -230,6 +231,7 @@ void updateTask(void*) {
         vTaskDelete(nullptr);
         return;
     }
+    tourstore::fsBegin();   // the tournament into the new web UI, before the restart
     setState(kDone);
     Serial.println("[Update] done, restarting");
     sysRequestRestart(2000);
@@ -376,8 +378,8 @@ void fwUpdateRoutes() {
             bool restart = req->hasParam("restart") && req->getParam("restart")->value() == "1";
             Serial.printf("[Update] %s written from the browser (%u bytes)\n", u->fs ? "web UI" : "firmware", (unsigned)u->got);
             req->send(200, "application/json", R"({"ok":true})");
+            if (u->fs) tourstore::fsBegin();   // the new web UI, and the tournament into it
             if (restart) sysRequestRestart(1500);
-            else if (u->fs) LittleFS.begin();   // the new web UI, until the restart
         },
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
@@ -401,7 +403,7 @@ void fwUpdateRoutes() {
                 else if (!total) n->code = 400, n->why = R"({"ok":false,"reason":"empty"})";
                 else if (!n->fs && data[0] != 0xE9) n->code = 400, n->why = R"({"ok":false,"reason":"notfirmware"})";
                 else {
-                    if (n->fs) LittleFS.end();
+                    if (n->fs) tourstore::fsEnd();
                     if (!Update.begin(total, n->fs ? U_SPIFFS : U_FLASH)) n->code = 400, n->why = R"({"ok":false,"reason":"size"})";
                     else n->began = true;
                 }

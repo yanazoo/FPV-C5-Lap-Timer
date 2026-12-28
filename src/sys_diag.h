@@ -16,6 +16,7 @@
 #pragma once
 #include <Arduino.h>
 
+void   sysLogHeap();                     // free memory, into the event log
 void   sysBootNote();                    // first thing in setup()
 void   sysClearCrashes();               // the crash count back to 0 (button on the page)
 void   sysRequestRestart(uint32_t inMs);   // done from loop() (sysLoop)

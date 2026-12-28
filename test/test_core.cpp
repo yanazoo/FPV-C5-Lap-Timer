@@ -349,6 +349,35 @@ void testRaceImmediatePauseFinish() {
     CHECK(r.lapMs == 0);
 }
 
+// Over an hour of continuous timing: every pass is kept (the count stood
+// still at 500, and the browsers read the list again every second), and a
+// copy (the race just cleared) holds its own laps.
+void testRaceLong() {
+    race::Core c;
+    CHECK(c.lapCapacity() == 0);
+    c.cooldownMs = 1000;
+    c.start(1);
+    race::PassResult r;
+    uint32_t t = 0;
+    for (int k = 0; k < 300; ++k)
+        for (int s = 0; s < 8; ++s) CHECK(c.pass(s, s, t += 2500, 600, &r));
+    CHECK(c.lapCount() == 2400 && c.laps(7) == 299 && r.lapCount == 300);
+    race::Core last;
+    last = c;
+    c.clear();
+    CHECK(c.lapCount() == 0 && last.lapCount() == 2400 && last.lap(2399).ts == t);
+    last.stop(t + 1);
+    CHECK(last.deleteLap(3, 0) && last.lapCount() == 2399 && last.laps(3) == 298);
+    uint32_t at[2] = {5000, 30000};
+    uint16_t pk[2] = {500, 510};
+    CHECK(last.replaceSlot(3, 3, at, pk, 2, 0) == 2 && last.lapCount() == 2102);
+    for (int i = 1; i < last.lapCount(); ++i) CHECK((int32_t)(last.lap(i).ts - last.lap(i - 1).ts) >= 0);
+    // Full: passes still count for the pilot, the list just stops growing.
+    c.start(1);
+    for (int k = 0; k < race::kMaxLaps + 5; ++k) CHECK(c.pass(0, 0, (uint32_t)(k + 1) * 2000, 600, &r));
+    CHECK(c.lapCount() == race::kMaxLaps && r.lapCount == (uint32_t)race::kMaxLaps + 5);
+}
+
 void testRaceTimed() {
     race::PassResult r;
     // Last lap counts: the first pass after the time is up ends the race.
@@ -432,13 +461,14 @@ void testOsdLapFlow() {
     CHECK(has(texts(parse(cap.bytes)), "2,23:00:01"));
 
     // A lap: position, lap time, best, then two redraws and a clear at 5 s.
+    for (uint32_t t = 2020; t < 12000; t += 20) e.tick(t);   // as the firmware does
     cap.bytes.clear();
     e.onLap(12000, 0, {1, false, 11000, 11000, 11000, 1});
     tx = texts(parse(cap.bytes));
     CHECK(has(tx, "1,17:POSN: 1 | LAP: 1"));
     CHECK(has(tx, "8,22:0:11.0"));
     CHECK(has(tx, "12,0:BEST: 0:11.0"));
-    CHECK(has(tx, ":00:01"));   // full frame: the clock row is resent too
+    CHECK(has(tx, ":00:10"));   // full frame: the clock row is resent too
     cap.bytes.clear();
     e.tick(12800);
     CHECK(has(texts(parse(cap.bytes)), "8,22:0:11.0"));
@@ -837,6 +867,108 @@ void testOsdSurvivesOutage() {
     }
 }
 
+// A busy channel (20 radios sending telemetry): the transport takes 40-60 ms
+// for a burst, and the firmware calls step(). No fewer bursts go out than on
+// a free channel, everybody's clock keeps running, a new lap waits for one
+// burst rather than for all that is due, and the screens end up the same.
+void testOsdBusyChannel() {
+    struct Paced : Capture {
+        uint32_t now = 0, ms = 0;
+        void burstDone() override {
+            ++bursts;
+            now += ms;
+        }
+    };
+    struct Result {
+        int bursts;
+        uint32_t worstLap;
+        std::vector<std::string> screens;
+        int clockSteps;   // fewest different clock times on any goggles
+    };
+    // A lap every gapMs, at which `others` more pilots change places.
+    auto race = [](uint32_t burstMs, uint32_t gapMs, int others) {
+        Paced out;
+        osd::Engine e(out);
+        std::vector<Goggles> g;
+        std::vector<std::string> clocks[osd::kPilots];
+        for (int s = 0; s < osd::kPilots; ++s) {
+            std::string name = "busy" + std::to_string(s);
+            uint8_t uid[6];
+            msp::bindPhraseUid(name.c_str(), uid);
+            e.setRecipient(s, true, uid);
+            g.emplace_back(name.c_str());
+        }
+        out.ms = burstMs;
+        e.onRaceStart(0, 0);
+        Result r = {0, 0, {}, 1000};
+        int laps[osd::kPilots] = {};
+        uint32_t nextLap = 3000;
+        const uint32_t kEnd = 120000;
+        while (out.now < kEnd) {
+            uint32_t t = out.now;
+            if (t >= nextLap && nextLap < kEnd - 15000) {
+                int k = (int)(nextLap / gapMs), s = k % osd::kPilots;
+                e.onLap(t, s, {++laps[s], false, 14000u + (uint32_t)k, 14000, 15000, 1 + k % 3});
+                if (out.now - nextLap > r.worstLap) r.worstLap = out.now - nextLap;
+                for (int o = 1; o <= others; ++o) {
+                    int s2 = (s + o) % osd::kPilots;
+                    e.onPosition(out.now, s2, laps[s2], 1 + (k + o) % 8);
+                }
+                nextLap += gapMs;
+            }
+            if (!e.step(out.now)) out.now += 20;
+            for (int s = 0; s < osd::kPilots; ++s) {
+                g[(size_t)s].feed(out.bytes);
+                std::string c(g[(size_t)s].screen[2]);
+                if (clocks[s].empty() || clocks[s].back() != c) clocks[s].push_back(c);
+            }
+            out.bytes.clear();
+        }
+        r.bursts = out.bursts;
+        for (int s = 0; s < osd::kPilots; ++s) {
+            std::string all;
+            for (int row = 0; row < osd::kRows; ++row)
+                if (row != 2) all += g[(size_t)s].screen[row];   // not the clock: cut off mid-round
+            r.screens.push_back(all);
+            if ((int)clocks[s].size() < r.clockSteps) r.clockSteps = (int)clocks[s].size();
+        }
+        return r;
+    };
+    struct Case { uint32_t burstMs, gapMs; int others; int minPct; uint32_t lapMs; int clocks; };
+    const Case cases[] = {
+        {40, 2000, 2, 100, 60, 119},
+        {40, 1500, 7, 100, 60, 119},
+        {60, 1500, 4, 98, 120, 115},   // 95 % if late repeats were dropped for the next change's
+    };
+    for (const Case& c : cases) {
+        Result free = race(0, c.gapMs, c.others), busy = race(c.burstMs, c.gapMs, c.others);
+        bool ok = busy.bursts * 100 >= free.bursts * c.minPct && busy.bursts <= free.bursts &&
+                  busy.worstLap <= c.lapMs && busy.clockSteps >= c.clocks && busy.screens == free.screens;
+        if (!ok)
+            printf("busy channel (%u ms a burst): %d bursts (free %d), lap after %u ms, %d clock times, screens %s\n",
+                   (unsigned)c.burstMs, busy.bursts, free.bursts, (unsigned)busy.worstLap, busy.clockSteps,
+                   busy.screens == free.screens ? "the same" : "differ");
+        CHECK(ok);
+    }
+
+    // One recipient's burst a step, together exactly what tick() sends.
+    Capture a, b;
+    osd::Engine x(a), y(b);
+    for (int s = 0; s < 3; ++s) {
+        uint8_t uid[6] = {2, 0, 0, 0, 0, (uint8_t)s};
+        x.setRecipient(s, true, uid);
+        y.setRecipient(s, true, uid);
+    }
+    x.onRaceStart(0, 0);
+    y.onRaceStart(0, 0);
+    for (uint32_t t = 0; t < 20000; t += 20) {
+        if (t == 7000) x.onLap(t, 1, {1, false, 6000, 6000, 6000, 1}), y.onLap(t, 1, {1, false, 6000, 6000, 6000, 1});
+        x.tick(t);
+        for (int before = b.bursts; y.step(t); before = b.bursts) CHECK(b.bursts <= before + 1);
+    }
+    CHECK(a.bytes == b.bytes && a.bursts == b.bursts && a.bursts > 60);
+}
+
 // Timed race: the goggles' race clock counts down from the limit to 00:00,
 // then shows the time over the limit as -mm:ss.
 void testOsdCountdownClock() {
@@ -1155,6 +1287,7 @@ int runTests() {
     testFindPasses();
     testRaceReplaceSlot();
     testRaceImmediatePauseFinish();
+    testRaceLong();
     testRaceTimed();
     testPositions();
     testOsdLapFlow();
@@ -1165,6 +1298,7 @@ int runTests() {
     testOsdClearsSurviveLoss();
     testOsdAppearsAndClearsOnTime();
     testOsdSurvivesOutage();
+    testOsdBusyChannel();
     testOsdCountdownClock();
     testOsdStageCountAndStopTime();
     testOsdLapEdit();

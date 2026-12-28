@@ -10,11 +10,17 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdlib.h>
 
 namespace race {
 
 constexpr int kSlots = 8;
-constexpr int kMaxLaps = 500;
+// Passes a race keeps. 500 was reached after about an hour of continuous
+// timing (4 pilots on 30 s laps): from then on the timer's lap count stood
+// still while the browsers' went on, and every browser fetched and redrew
+// the whole lap list every second. 4000 is 8 pilots for more than 4 hours.
+constexpr int kMaxLaps = 4000;
+constexpr int kFewLaps = 500;               // when there is no memory for kMaxLaps
 constexpr uint32_t kMaxLapMs = 3600000UL;   // longer laps are treated as corrupt
 
 enum class LapMode : uint8_t { Holeshot = 0, Immediate = 1 };
@@ -52,6 +58,11 @@ struct PassResult {
 
 class Core {
 public:
+    Core() = default;
+    ~Core() { free(laps_); }
+    Core(const Core&) = delete;
+    Core& operator=(const Core& o);   // the laps are copied
+
     LapMode lapMode = LapMode::Holeshot;
     uint32_t cooldownMs = 3000;   // minimum time between two passes of a pilot
     uint16_t totalLaps = 0;       // 0 = unlimited
@@ -116,6 +127,7 @@ public:
 
     const SlotState& slot(int s) const { return slots_[s]; }
     int lapCount() const { return lapCount_; }
+    int lapCapacity() const { return cap_; }   // 0 before the first race
     const Lap& lap(int i) const { return laps_[i]; }
     void clearLaps() { lapCount_ = 0; }
 
@@ -124,8 +136,12 @@ private:
     uint32_t startMs_ = 0;
     uint32_t pauseStart_ = 0;
     SlotState slots_[kSlots];
-    Lap laps_[kMaxLaps];
+    // 64 KB, taken at the first race (the firmware's malloc puts a block this
+    // size in PSRAM) and kept: never in the internal RAM the WiFi lives on.
+    Lap* laps_ = nullptr;
+    int cap_ = 0;
     int lapCount_ = 0;
+    void reserve();
 };
 
 }  // namespace race

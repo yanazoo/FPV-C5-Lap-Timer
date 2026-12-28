@@ -1,8 +1,33 @@
 #include "race_core.h"
 
+#include <string.h>
+
 namespace race {
 
+void Core::reserve() {
+    if (laps_) return;
+    laps_ = (Lap*)malloc(sizeof(Lap) * (cap_ = kMaxLaps));
+    if (!laps_) laps_ = (Lap*)malloc(sizeof(Lap) * (cap_ = kFewLaps));
+    if (!laps_) cap_ = 0;
+}
+
+Core& Core::operator=(const Core& o) {
+    if (this == &o) return *this;
+    lapMode = o.lapMode, cooldownMs = o.cooldownMs, totalLaps = o.totalLaps;
+    timeLimitMs = o.timeLimitMs, countLastLap = o.countLastLap;
+    running_ = o.running_, startMs_ = o.startMs_, pauseStart_ = o.pauseStart_;
+    for (int s = 0; s < kSlots; ++s) slots_[s] = o.slots_[s];
+    lapCount_ = 0;
+    if (o.lapCount_) {
+        reserve();
+        lapCount_ = o.lapCount_ < cap_ ? o.lapCount_ : cap_;
+        if (lapCount_) memcpy(laps_, o.laps_, sizeof(Lap) * lapCount_);
+    }
+    return *this;
+}
+
 void Core::start(uint32_t now) {
+    reserve();
     running_ = true;
     startMs_ = now;
     pauseStart_ = 0;
@@ -77,7 +102,7 @@ bool Core::pass(int slot, int rosterIdx, uint32_t ts, int rssi, PassResult* out)
     uint32_t total = ((int32_t)(ts - base) > 0) ? ts - base : 0;
     s.totalMs = total;
 
-    if (lapCount_ < kMaxLaps) laps_[lapCount_++] = {(int8_t)slot, (int16_t)rosterIdx, lapMs, ts, (int16_t)rssi};
+    if (lapCount_ < cap_) laps_[lapCount_++] = {(int8_t)slot, (int16_t)rosterIdx, lapMs, ts, (int16_t)rssi};
 
     int done = laps(slot);
     bool justFinished = false;
@@ -111,19 +136,22 @@ bool Core::finishSlot(int slot) {
 
 bool Core::deleteLap(int slot, int index, uint32_t expectLapMs) {
     if (slot < 0 || slot >= kSlots || index < 0) return false;
-    // Where the slot's passes are in laps_.
-    static int at[kMaxLaps];
-    int n = 0;
-    for (int i = 0; i < lapCount_; ++i)
-        if (laps_[i].slot == slot) at[n++] = i;
-    if (index >= n) return false;
-    const Lap& del = laps_[at[index]];
+    // Where the pass and the slot's next one are in laps_.
+    int n = 0, atDel = -1, atNext = -1;
+    for (int i = 0; i < lapCount_; ++i) {
+        if (laps_[i].slot != slot) continue;
+        if (n == index) atDel = i;
+        else if (n == index + 1) atNext = i;
+        ++n;
+    }
+    if (atDel < 0) return false;
+    const Lap& del = laps_[atDel];
     if (expectLapMs && del.lapMs != expectLapMs) return false;
     SlotState& s = slots_[slot];
     uint32_t delMs = del.lapMs;
     if (index < n - 1) {
         // The next lap now runs from the pass before the deleted one.
-        Lap& next = laps_[at[index + 1]];
+        Lap& next = laps_[atNext];
         uint32_t nextMs = next.lapMs;
         if (delMs && nextMs) next.lapMs = nextMs + delMs;
         // Holeshot mode: the next pass becomes the holeshot, later by its lap.
@@ -133,7 +161,7 @@ bool Core::deleteLap(int slot, int index, uint32_t expectLapMs) {
         // before (these times are already moved past any pause, as lapMs).
         s.lastLapTs = (n > 1 && s.lastLapTs) ? s.lastLapTs - delMs : 0;
     }
-    for (int i = at[index]; i + 1 < lapCount_; ++i) laps_[i] = laps_[i + 1];
+    for (int i = atDel; i + 1 < lapCount_; ++i) laps_[i] = laps_[i + 1];
     --lapCount_;
     s.lapCount = (uint32_t)(n - 1);
     if (s.lapCount == 0) s.hsTs = s.lastLapTs = 0;
@@ -172,7 +200,8 @@ int Core::replaceSlot(int slot, int rosterIdx, const uint32_t* atMs, const uint1
     uint32_t end = elapsed(now);
     // The other pilots' passes with their race times (sums of lap times).
     struct Timed { Lap lap; uint32_t t; };
-    static Timed all[kMaxLaps];
+    Timed* all = (Timed*)malloc(sizeof(Timed) * (cap_ ? cap_ : 1));
+    if (!all) return -1;
     int m = 0;
     uint32_t sum[kSlots] = {};
     for (int i = 0; i < lapCount_; ++i) {
@@ -185,7 +214,7 @@ int Core::replaceSlot(int slot, int rosterIdx, const uint32_t* atMs, const uint1
     s = SlotState();
     uint32_t last = 0;
     int kept = 0;
-    for (int i = 0; i < n && m < kMaxLaps; ++i) {
+    for (int i = 0; i < n && m < cap_; ++i) {
         uint32_t t = atMs[i];
         if (t == 0 || t >= end || s.finished) continue;
         if (s.lapCount && t - last < cooldownMs) continue;
@@ -211,6 +240,7 @@ int Core::replaceSlot(int slot, int rosterIdx, const uint32_t* atMs, const uint1
         all[j + 1] = x;
     }
     for (int i = 0; i < m; ++i) laps_[i] = all[i].lap;
+    free(all);
     lapCount_ = m;
     return kept;
 }

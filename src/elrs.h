@@ -27,6 +27,13 @@ struct ElrsRdDiag {
     uint32_t heard;        // switch frames that reached the timer
     uint32_t heardAgoMs;   // the last one, ms ago (heard > 0)
     bool     heardOn;      // its state
+    // The UART bridge paces the OSD (v2.3.11+, for a channel full of radios):
+    // 1 yes, 0 no (an older one), -1 the netpack is in use instead.
+    int8_t   pace;
+    // The bridge's radio answers the RD's all the time (v2.3.11+): 1 yes,
+    // 0 only between the OSD (an older bridge), 2 the same with a new one
+    // (its second address didn't come up), -1 no RD phrase, or no bridge yet.
+    int8_t   answers;
 };
 ElrsRdDiag elrsRdDiag();
 
@@ -35,6 +42,7 @@ void elrsBegin();
 void elrsConfigChanged();
 // Transport settings changed: drop the connection and reconnect.
 void elrsReconnect();
+const char* elrsLostWhy();   // why the netpack connection last ended ("WiFi", "送信 104", "相手側")
 
 void elrsRaceStage();
 // countdownSec > 0: timed race, the goggles' race clock counts down.

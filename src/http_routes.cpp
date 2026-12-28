@@ -1,8 +1,11 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <time.h>
+#include <lwip/priv/tcp_priv.h>
+#include <lwip/tcpip.h>
 #include "http_routes.h"
 #include "utf8.h"
 #include "c5_link.h"
@@ -18,6 +21,7 @@
 #include "wifi_mgr.h"
 #include "ws_handler.h"
 #include "pilot_link.h"
+#include "tour_store.h"
 #include "fw_update.h"
 #include "notify.h"
 
@@ -428,27 +432,40 @@ const size_t kQrImageMax = 300 * 1024;
 // A tournament's picture: the standings and every heat (under the 2 MB a
 // download can be).
 const size_t kTourImageMax = 1900 * 1024;
-const char* const kTourFile = "/tour.json";   // the tournament (LittleFS)
-const char* const kTourTmp  = "/tour.tmp";    // until the last piece is in
-const size_t kTourMax = 256 * 1024;
+// A tournament being saved: its pieces are gathered in PSRAM, then it takes
+// the old one's place at once (tour_store.h).
 struct TourUp {
     size_t total, got;
     int code;
     const char* why;
 };
-AsyncWebServerRequest* tourUploader = nullptr;   // the save being written (one at a time)
-File tourTmp;
-// A copy of the tournament on the SD card, made after each save (tourSdLoop):
-// if the timer's own copy is lost (the web UI written again, the timer's
-// files erased), the tournament can be taken up again from the card. One
-// file per tournament (?sd=tourp_<number>: the page names it after the
-// tournament), so several are kept; /tour_progress.json for a page that
-// names none. Kept when the tournament is ended (it can be taken up again).
+AsyncWebServerRequest* tourUploader = nullptr;   // the save coming in (one at a time)
+tourstore::BufPtr      tourNew;
+// Browsers reading the tournament now, counted until the connection closes.
+// A large one takes each of them seconds on a weak WiFi; with all of them
+// at it the timer had no connection left (16 in all, one held by each
+// browser's WebSocket) for the organiser's next step. From the fourth on
+// they are told to ask again (tour.js does).
+const int        kTourReaders = 3;
+std::atomic<int> tourReaders{0};
+struct TourReader {
+    TourReader() { ++tourReaders; }
+    ~TourReader() { --tourReaders; }
+    TourReader(const TourReader&) = delete;
+};
+// The last save taken: the page, the version it was made from, and the
+// version it became (POST /api/tour).
+uint32_t tourBy = 0, tourBase = 0, tourMade = 0;
+uint32_t numParam(AsyncWebServerRequest* req, const char* name) {
+    return req->hasParam(name) ? (uint32_t)strtoul(req->getParam(name)->value().c_str(), nullptr, 10) : 0;
+}
+// A copy of the tournament on the SD card, made after each save: if the
+// timer's own copy is lost (the web UI written again, the timer's files
+// erased), the tournament can be taken up again from the card. One file per
+// tournament (?sd=tourp_<number>: the page names it after the tournament),
+// so several are kept; /tour_progress.json for a page that names none. Kept
+// when the tournament is ended (it can be taken up again).
 const char* const kTourSdFile = "/tour_progress.json";
-const char* const kTourSdTmp  = "/tour_progress.tmp";
-volatile uint32_t tourSdDueAt = 0;   // when the last save came in (0: copied)
-char         tourSdName[40] = "/tour_progress.json";   // where it goes (under tourSdMux)
-portMUX_TYPE tourSdMux = portMUX_INITIALIZER_UNLOCKED;
 // ?sd=: "tourp_" and 1-16 digits.
 bool tourSdNameOk(const String& n) {
     if (!n.startsWith("tourp_") || n.length() < 7 || n.length() > 22) return false;
@@ -478,39 +495,6 @@ bool raceOn() {
 }
 
 }  // namespace
-
-// The tournament onto the SD card, a little after a save (saves come in
-// bursts) and not during a race (the card is the race's). Piece by piece
-// into a temporary file, then put in place: a copy cut off part way never
-// replaces the last whole one. A save while copying is copied next time.
-void tourSdLoop(uint32_t now) {
-    static uint8_t buf[4096];
-    uint32_t due = tourSdDueAt;
-    if (!due || now - due < 2000 || tourUploader) return;
-    {
-        Guard g;
-        if (raceCore.running() || raceCore.paused()) return;
-    }
-    tourSdDueAt = 0;
-    char dest[sizeof tourSdName];
-    portENTER_CRITICAL(&tourSdMux);
-    memcpy(dest, tourSdName, sizeof dest);
-    portEXIT_CRITICAL(&tourSdMux);
-    File f = LittleFS.open(kTourFile, "r");
-    if (!f) return;
-    size_t off = 0;
-    bool good = true;
-    for (;;) {
-        size_t n = f.read(buf, sizeof buf);
-        if (!n) break;
-        if (!(good = sdAppendFile(kTourSdTmp, buf, n, off == 0))) break;
-        off += n;
-    }
-    f.close();
-    if (good && off) good = sdReplaceFile(kTourSdTmp, dest);
-    else if (off) sdDeleteFile(kTourSdTmp);
-    if (!good) Serial.println("[Tour] not copied to the SD card");
-}
 
 void registerHttpRoutes() {
     // ── Opened as http://fpv-c5-lt.local: go to the IP address ─────────────
@@ -819,21 +803,55 @@ void registerHttpRoutes() {
         else req->send(409, "application/json", R"({"ok":false,"reason":"not racing"})");
     });
 
+    // The race's laps. ?c=1: {"n":laps,"laps":[[slot,lapMs,ts],...]} (what the
+    // page asks for); without it the list of objects, as before. Written as
+    // text into one block (PSRAM at this size), copied under the lock and
+    // sent after it: as a JsonDocument, 500 laps took some 40 KB of internal
+    // RAM, with the race waiting.
     server.on(AsyncURIMatcher::exact("/api/laps"), HTTP_GET, [](AsyncWebServerRequest* req) {
-        JsonDocument doc;
-        JsonArray arr = doc.to<JsonArray>();
-        Guard g;
-        for (int i = 0; i < raceCore.lapCount(); i++) {
-            const race::Lap& l = raceCore.lap(i);
-            JsonObject o = arr.add<JsonObject>();
-            o["slot"]    = l.slot;
-            o["name"]    = rosterValid(l.rosterIdx) ? roster[l.rosterIdx].name : "---";
-            o["lapTime"] = l.lapMs;
-            o["ts"]      = l.ts;
+        bool compact = req->hasParam("c");
+        if (!compact) {
+            JsonDocument doc;
+            JsonArray arr = doc.to<JsonArray>();
+            {
+                Guard g;
+                for (int i = 0; i < raceCore.lapCount(); i++) {
+                    const race::Lap& l = raceCore.lap(i);
+                    JsonObject o = arr.add<JsonObject>();
+                    o["slot"]    = l.slot;
+                    o["name"]    = rosterValid(l.rosterIdx) ? roster[l.rosterIdx].name : "---";
+                    o["lapTime"] = l.lapMs;
+                    o["ts"]      = l.ts;
+                }
+            }
+            sendJson(req, doc);
+            return;
         }
-        sendJson(req, doc);
+        constexpr size_t kRow = 30;   // "[-1,4294967295,4294967295]," and room
+        int n;
+        std::shared_ptr<char> buf;
+        size_t len = 0;
+        {
+            Guard g;
+            n = raceCore.lapCount();
+            size_t cap = 48 + kRow * n;
+            char* b = (char*)malloc(cap);
+            if (!b) { req->send(503); return; }
+            buf.reset(b, free);
+            len = snprintf(b, cap, R"({"n":%d,"laps":[)", n);
+            for (int i = 0; i < n; i++) {
+                const race::Lap& l = raceCore.lap(i);
+                len += snprintf(b + len, cap - len, "%s[%d,%lu,%lu]", i ? "," : "", l.slot, (unsigned long)l.lapMs,
+                                (unsigned long)l.ts);
+            }
+            len += snprintf(b + len, cap - len, "]}");
+        }
+        req->send(req->beginResponse("application/json", len, [buf, len](uint8_t* out, size_t max, size_t at) -> size_t {
+            size_t k = min(max, len - at);
+            memcpy(out, buf.get() + at, k);
+            return k;
+        }));
     });
-
 
     // ── Settings ───────────────────────────────────────────────────────────
     server.on(AsyncURIMatcher::exact("/api/settings"), HTTP_GET, [](AsyncWebServerRequest* req) {
@@ -1224,41 +1242,56 @@ void registerHttpRoutes() {
         sendJson(req, r);
     });
 
-    // The tournament (the web UI runs it; the timer only keeps it, in
-    // LittleFS, so every browser sees the same one and it survives a
-    // restart). Saving: admin only (token), and every browser reloads it.
+    // The tournament (the web UI runs it; the timer only keeps it, so every
+    // browser sees the same one and it survives a restart). Saving: admin
+    // only (token), and the other browsers read it again. "X-Rev": its
+    // number, as in tour_changed.
     server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_GET, [](AsyncWebServerRequest* req) {
-        if (!LittleFS.exists(kTourFile)) { req->send(200, "application/json", "{}"); return; }
-        req->send(LittleFS, kTourFile, "application/json");
+        uint32_t rev = tourstore::rev();
+        tourstore::BufPtr b = tourstore::get();
+        AsyncWebServerResponse* res;
+        if (!b) res = req->beginResponse(200, "application/json", "{}");
+        else if (b->len > 8192 && tourReaders >= kTourReaders)
+            res = req->beginResponse(503, "application/json", R"({"ok":false,"reason":"busy"})");
+        else {
+            auto me = std::make_shared<TourReader>();
+            res = req->beginResponse("application/json", b->len, [b, me](uint8_t* out, size_t max, size_t at) -> size_t {
+                size_t k = min(max, b->len - at);
+                memcpy(out, b->data + at, k);
+                return k;
+            });
+        }
+        res->addHeader("X-Rev", String(rev));
+        res->addHeader("Cache-Control", "no-store");
+        req->send(res);
     });
-    // POST ?token=: the body is the tournament as JSON ("{}": none). A big
-    // one (40 pilots, many heats) is tens of KB: each piece goes straight
-    // to a temporary file, never parsed or held in memory; one at a time.
+    // POST ?token=: the body is the tournament as JSON ("{}": none), never
+    // parsed. ?by=: the page that saves it (sent back in tour_changed: it
+    // has this version already). ?base=: the version it was made from; one
+    // made from an older version than the timer's is refused (412). Two
+    // organisers taking in the same heat, the second before its page had
+    // read the first one's save: every lap of the heat became 0. The same
+    // save again (its answer was lost) is taken. ?more=: another save follows
+    // at once (told to the others, who read it after that one). One at a time.
     server.on(AsyncURIMatcher::exact("/api/tour"), HTTP_POST,
         [](AsyncWebServerRequest* req) {
             TourUp* u = reinterpret_cast<TourUp*>(req->_tempObject);
-            if (tourUploader == req) tourTmp.close(), tourUploader = nullptr;
+            tourstore::BufPtr b;
+            if (tourUploader == req) b.swap(tourNew), tourUploader = nullptr;
             if (!u) { req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
             if (u->why) { req->send(u->code, "application/json", u->why); return; }
-            if (u->got != u->total) { LittleFS.remove(kTourTmp); req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
-            bool done;
-            if (u->total <= 2) done = (LittleFS.remove(kTourTmp), !LittleFS.exists(kTourFile) || LittleFS.remove(kTourFile));   // "{}": no tournament
-            else {
-                done = LittleFS.rename(kTourTmp, kTourFile);
-                // A file system that won't rename over an existing file.
-                if (!done && LittleFS.exists(kTourFile)) done = LittleFS.remove(kTourFile) && LittleFS.rename(kTourTmp, kTourFile);
-            }
-            if (!done) { req->send(500, "application/json", R"({"ok":false,"reason":"fs"})"); return; }
-            if (u->total > 2) {
-                String n = req->hasParam("sd") ? req->getParam("sd")->value() : "";
-                String path = tourSdNameOk(n) ? "/" + n + ".json" : String(kTourSdFile);
-                portENTER_CRITICAL(&tourSdMux);
-                strlcpy(tourSdName, path.c_str(), sizeof tourSdName);
-                portEXIT_CRITICAL(&tourSdMux);
-                tourSdDueAt = millis() | 1;
-            }
-            ok(req);
-            wsText(R"({"type":"tour_changed"})");
+            if (!b || u->got != u->total) { req->send(400, "application/json", R"({"ok":false,"reason":"size"})"); return; }
+            String n = req->hasParam("sd") ? req->getParam("sd")->value() : "";
+            String path = tourSdNameOk(n) ? "/" + n + ".json" : String(kTourSdFile);
+            tourstore::set(u->total > 2 ? b : nullptr, path.c_str());   // "{}": no tournament
+            uint32_t by = numParam(req, "by");
+            tourBy = by, tourBase = numParam(req, "base"), tourMade = tourstore::rev();
+            char m[80];
+            snprintf(m, sizeof m, R"({"ok":true,"rev":%lu})", (unsigned long)tourstore::rev());
+            req->send(200, "application/json", m);
+            snprintf(m, sizeof m, R"({"type":"tour_changed","rev":%lu,"by":%lu%s})", (unsigned long)tourstore::rev(), (unsigned long)by,
+                     req->hasParam("more") ? R"(,"more":true)" : "");
+            wsText(m);
         },
         nullptr,
         [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
@@ -1269,22 +1302,27 @@ void registerHttpRoutes() {
                 *n = TourUp{};
                 n->total = total;
                 String token = req->hasParam("token") ? req->getParam("token")->value() : "";
+                uint32_t base = numParam(req, "base"), rev = tourstore::rev();
+                bool again = tourMade == rev && tourBase == base && tourBy == numParam(req, "by");
                 if (!wsTokenValid(token)) n->code = 403, n->why = R"({"ok":false,"reason":"login"})";
-                else if (!total || total > kTourMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
+                else if (base && base != rev && !again) n->code = 412, n->why = R"({"ok":false,"reason":"stale"})";
+                else if (!total || total > tourstore::kMax) n->code = 413, n->why = R"({"ok":false,"reason":"size"})";
                 else if (tourUploader) n->code = 409, n->why = R"({"ok":false,"reason":"busy"})";
-                else if (!(tourTmp = LittleFS.open(kTourTmp, "w"))) n->code = 500, n->why = R"({"ok":false,"reason":"fs"})";
                 else {
-                    tourUploader = req;
-                    // Cut off part way: free the upload for the next one.
-                    req->onDisconnect([req]() { if (tourUploader == req) tourTmp.close(), tourUploader = nullptr; });
+                    tourNew = std::make_shared<tourstore::Buf>(total);
+                    if (!tourNew->data) tourNew = nullptr, n->code = 503, n->why = R"({"ok":false,"reason":"memory"})";
+                    else {
+                        tourUploader = req;
+                        // Cut off part way: free the upload for the next one.
+                        req->onDisconnect([req]() { if (tourUploader == req) tourNew = nullptr, tourUploader = nullptr; });
+                    }
                 }
                 req->_tempObject = n;
             }
             TourUp* u = reinterpret_cast<TourUp*>(req->_tempObject);
-            if (!u || u->why || index != u->got || tourUploader != req) return;
-            if (tourTmp.write(data, len) != len) { u->code = 500, u->why = R"({"ok":false,"reason":"fs"})"; return; }
+            if (!u || u->why || index != u->got || tourUploader != req || index + len > u->total) return;
+            memcpy(tourNew->data + index, data, len);
             u->got = index + len;
-            if (u->got == u->total) tourTmp.close();
         });
 
     // Reload every open page (admins and viewers). Admin only (token).
@@ -1347,4 +1385,16 @@ void registerHttpRoutes() {
         if (req->url().startsWith("/api")) req->send(404, "application/json", R"({"error":"not found"})");
         else cpRedirect(req);
     });
+}
+
+// AsyncTCP lets 5 connections wait to be taken. With 9 browsers asking in the
+// same moment (they all follow the same messages) the other 4 were dropped,
+// and each of them tried again a second or more later. Now as many as the
+// timer can have.
+void httpBegin() {
+    server.begin();
+    LOCK_TCPIP_CORE();
+    for (tcp_pcb_listen* p = tcp_listen_pcbs.listen_pcbs; p; p = p->next)
+        if (p->local_port == 80) p->backlog = CONFIG_LWIP_MAX_ACTIVE_TCP;
+    UNLOCK_TCPIP_CORE();
 }

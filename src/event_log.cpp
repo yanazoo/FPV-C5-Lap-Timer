@@ -105,10 +105,10 @@ void logLoop() {
     if (now - lastTry < 1000) return;   // at most once a second
     lastTry = now;
     if (sdDoneSeq >= nextSeq) return;
-    if (!sdPresent) {
-        sdDoneSeq = nextSeq;   // no card: these stay in RAM only
-        return;
-    }
+    // No card (yet): they wait in RAM. Marked as done here, the start of a
+    // boot whose card was only read a second or two later was missing from
+    // the file (every other start number, some days).
+    if (!sdPresent) return;
     static Entry batch[16];
     int n = snapshot(sdDoneSeq, batch, 16, false);
     if (!n) {

@@ -288,9 +288,16 @@ async function onChSelectChange(sel){
 // false: not changed (said).
 async function postSlots(newSlots,msg){
   try{
-    var r=await fetch('/api/active',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slots:newSlots})});
+    var r=await postT('/api/active',{slots:newSlots},8000);
     if(!r.ok){toast('⚠️ 保存エラー');return false;}
-    activeSlotsLocal=newSlots;await loadRoster();buildRaceCards();buildCalibCards();
+    activeSlotsLocal=newSlots;
+    // The pilot list is as it was: no need to read it again for the channels
+    // (a tournament changes them at every heat).
+    if(rosterRev!==null&&newSlots.every(i=>i<0||rosterById[i])){
+      rosterData.forEach(r=>{r.activeSlot=newSlots.indexOf(r.id);});
+      rosterShow();
+    }else await loadRoster();
+    buildRaceCards();buildCalibCards();
     if(msg)toast(msg);
     return true;
   }catch(e){toast('⚠️ 接続エラー');return false;}
@@ -406,7 +413,7 @@ function renderC5Status(){
   var h='<div class="kv"><span>C5 受信機</span><b style="color:'+(ok?'var(--ok)':'var(--err)')+'">'
     +(c.online?esc(c.state):'オフライン')+'</b></div>'
     +'<div class="kv"><span>ファームウェア / ゲイン</span><b>'+(c.fw||'-')+' / '+(c.gain>=0?c.gain:'-')+'</b></div>'
-    +'<div class="kv"><span>レコード / 欠落 / 不良</span><b>'+c.records+' / '+c.gaps+' / '+c.bad+'</b></div>'
+    +'<div class="kv"><span>レコード / 欠落 / 不良</span><b>'+(c.records!=null?c.records+' / '+c.gaps+' / '+c.bad:'-')+'</b></div>'
     +'<div class="kv"><span>チャネル送信（直近60秒）</span><b>'+(c.sentMin!=null?c.sentMin:'-')+' 回</b></div>'
     +c5FaultRow(c.fault)
     +'<div class="rate-row">';
@@ -428,6 +435,15 @@ function renderC5Status(){
     // Each switch frame that reached the timer: flip the switch and watch
     // this count go up (it doesn't: the frame was lost on the way).
     h+='<div class="kv"><span>RDスイッチ信号</span><b>'+(e.rdN?'受信 '+e.rdN+' 回（最後 '+(e.rdOn?'ON':'OFF')+'・'+rdAgoText(e.rdAgo)+'）':'まだ受信なし')+'</b></div>';
+    // The bridge's radio answers the RD's, whose telemetry is on, also while
+    // it sends OSD (v2.3.11 and later): else that radio's queue fills up and
+    // it drops the switch.
+    if(e.rdAns!=null)h+='<div class="kv"><span>RD送信機への応答</span><b style="color:'+(e.rdAns===1?'var(--ok)':'var(--warn)')+'">'
+      +(e.rdAns===1?'常時':'OSD の合間だけ（ブリッジ'+(e.rdAns===2?'の電源を入れ直す）':'を更新）'))+'</b></div>';
+    // A UART bridge that takes the OSD only as fast as the channel lets it
+    // out (v2.3.11 and later): needed with many radios on.
+    if(e.pace!=null)h+='<div class="kv"><span>OSD 混雑対策</span><b style="color:'+(e.pace?'var(--ok)':'var(--warn)')+'">'
+      +(e.pace?'有効':'無効（ブリッジを更新）')+'</b></div>';
   }
   el.innerHTML=h;
 }
@@ -518,7 +534,8 @@ function saveGlobalConfig(){
   localStorage.setItem('cooldownMs',String(cooldownMs));
   localStorage.setItem('sdLogMode',sdLogMode);
   fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({lapMode:lapMode==='immediate'?1:0,cooldownMs:cooldownMs,sdLogMode:sdLogModeInt(sdLogMode)})}).catch(()=>{});
+    body:JSON.stringify({lapMode:lapMode==='immediate'?1:0,cooldownMs:cooldownMs,sdLogMode:sdLogModeInt(sdLogMode)})})
+    .then(r=>{if(!r.ok)throw 0;}).catch(()=>toast('⚠️ 設定を保存できませんでした。もう一度お試しください',4000));
 }
 
 function saveGain(){

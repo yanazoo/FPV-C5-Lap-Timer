@@ -8,6 +8,10 @@ broadcasts what the firmware does (init, race_*, lap, settings, calib,
 active_update, config_changed), so several browsers can be checked
 against each other. GET /mock/lap?slot=N records a pass for slot N.
 GET /mock/seed loads sample pilots and a stopped race (for screenshots).
+A bad day: GET /mock/fail?path=/api/tour&n=2 fails the next n requests of a
+path (mode=hang: never answered, mode=503: that status), /mock/stats counts the requests per path,
+/mock/laps?n=600&slots=4 adds that many passes at once, MOCK_MAX_LAPS caps
+the laps kept as the firmware's kMaxLaps does.
 """
 import base64
 import random
@@ -216,7 +220,7 @@ def init_msg():
         pilots.append(o)
     return dict(state["settings"], type="init", raceRunning=r["running"], racePaused=r["paused"],
                 boot=BOOT_ID, raceElapsedMs=int(race_elapsed() * 1000), raceStartMs=int((time.monotonic() - race_elapsed()) * 1000),
-                now=now_ms(), sdPresent=True, pilots=pilots)
+                now=now_ms(), sdPresent=True, rr=roster_rev(), tourRev=TOUR_REV[0], pilots=pilots)
 
 
 SAMPLE = [  # name, yomi, freq, holeshot ms, lap times ms
@@ -253,7 +257,7 @@ def seed():
     r = state["race"]
     r.update(running=False, paused=True, t0=time.monotonic() - 96.4, elapsed=96.4, laps=laps, epoch=r["epoch"] + 1,
              missed={0: [missed]})
-    broadcast({"type": "active_update", "pilots": active_json()})
+    broadcast(active_msg())
 
 
 # Pilots' radios (the ESP-NOW bridge's link and VTX reports), by bind phrase
@@ -394,7 +398,7 @@ def apply_radio_vtx():
         pilots[who[0]]["freq"] = l["vtx"]
         changed.append(who[0])
     if changed:
-        broadcast({"type": "active_update", "pilots": active_json()})
+        broadcast(active_msg())
         for i in changed:
             broadcast({"type": "vtx_auto", "id": i, "freq": pilots[i]["freq"]})
 
@@ -404,6 +408,19 @@ OWNER = {}   # auto in races: slot -> pilot whose slot it is in this race (laps 
 
 NOTIFY = {"buzzer": True, "led": True, "evBuz": 63, "evLed": 63, "vbatOn": True, "vbatRatio": 2.0, "vbatAlarm": 3.5}
 TOUR = {}   # the tournament the web UI keeps on the timer
+TOUR_REV = [1]   # its number, up with every save (tourstore::rev())
+TOUR_LAST = [0, 0, 0]   # the last save: page, version it was made from, version it became
+MAX_LAPS = int(os.environ.get("MOCK_MAX_LAPS", "4000"))
+FAIL, STATS = {}, {}   # /mock/fail, /mock/stats
+
+
+def roster_rev():   # as ws_handler.cpp rosterRev(): changes with the roster
+    return int(hashlib.md5(json.dumps(state["pilots"], sort_keys=True).encode()).hexdigest()[:8], 16)
+
+
+def active_msg():
+    return {"type": "active_update", "rr": roster_rev(), "pilots": active_json()}
+
 EDGES = {}  # per slot: gate enter / exit counters (rssi_all "en" / "ex")
 SYS = {"crashes": 1}   # 0 after "clear" on the settings tab
 FW = {"state": "idle", "latest": "", "phase": 0, "pct": 0, "error": "", "uploads": []}
@@ -470,7 +487,7 @@ def auto_assign():
                     OWNER[slot] = pid
                 joined.append(pid)
     if joined or left:
-        broadcast({"type": "active_update", "pilots": active_json()})
+        broadcast(active_msg())
         broadcast({"type": "auto_assign", "joined": joined, "left": left, "race": busy})
 
 
@@ -502,13 +519,27 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, obj, code=200):
+    def reply(self, obj, code=200, headers=None):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def fail(self, p):
+        STATS[p] = STATS.get(p, 0) + 1
+        f = FAIL.get(p)
+        if not f or f[0] <= 0:
+            return False
+        f[0] -= 1
+        if f[1] == "hang":
+            time.sleep(60)
+        else:
+            self.reply({"ok": False, "reason": "mock"}, 503 if f[1] == "503" else 500)
+        return True
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -521,9 +552,25 @@ class Handler(SimpleHTTPRequestHandler):
             mine = [l for l in r["laps"] if l["slot"] == slot]
             ts = now_ms()
             lap_ms = ts - (mine[-1]["ts"] if mine else int(r["t0"] * 1000))
-            r["laps"].append({"slot": slot, "lapTime": lap_ms, "ts": ts})
+            if len(r["laps"]) < MAX_LAPS:
+                r["laps"].append({"slot": slot, "lapTime": lap_ms, "ts": ts})
             broadcast({"type": "lap", "pilot": slot, "lapTime": lap_ms, "lapCount": len(mine) + 1, "ts": ts})
             return self.reply({"ok": True})
+        if p == "/mock/laps":
+            q = parse_qs(u.query)
+            r, k = state["race"], int(q.get("slots", ["4"])[0])
+            for i in range(int(q.get("n", ["100"])[0])):
+                ts = int(r["t0"] * 1000) + (len(r["laps"]) + 1) * 10
+                r["laps"].append({"slot": i % k, "lapTime": 20000 + (i * 37) % 3000, "ts": ts})
+            return self.reply({"laps": len(r["laps"])})
+        if p == "/mock/fail":
+            q = parse_qs(u.query)
+            FAIL[q["path"][0]] = [int(q.get("n", ["1"])[0]), q.get("mode", ["500"])[0]]
+            return self.reply({"ok": True})
+        if p == "/mock/stats":
+            return self.reply(dict(STATS))
+        if self.fail(p):
+            return None
         if p == "/mock/fallback":   # client mode failed: ?reason=201&retrying=1
             q = parse_qs(u.query)
             state["net"]["status"].update(fallback=True, reason=int(q.get("reason", ["201"])[0]),
@@ -609,7 +656,10 @@ class Handler(SimpleHTTPRequestHandler):
         if p == "/api/mic":
             return self.reply({**MIC, "ok": MIC_PRESENT})
         if p == "/api/laps":
-            return self.reply(state["race"]["laps"])
+            laps = state["race"]["laps"]
+            if "c" in parse_qs(u.query):
+                return self.reply({"n": len(laps), "laps": [[l["slot"], l["lapTime"], l["ts"]] for l in laps]})
+            return self.reply(laps)
         if not p.startswith("/api/"):
             return super().do_GET()
         if p == "/api/pilots":   # the radio's phrase behind a UID registration stays here
@@ -634,7 +684,7 @@ class Handler(SimpleHTTPRequestHandler):
         if p == "/api/update":
             return self.reply(fw_status())
         if p == "/api/tour":
-            return self.reply(TOUR)
+            return self.reply(TOUR, headers={"X-Rev": str(TOUR_REV[0])})
         if p == "/api/notify":
             return self.reply({**NOTIFY, **({"vbat": mock_vbat()} if NOTIFY["vbatOn"] else {})})
         if p == "/api/sys":
@@ -721,6 +771,8 @@ class Handler(SimpleHTTPRequestHandler):
         p = urlparse(self.path).path
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b""
+        if self.fail(p):
+            return None
         if p.startswith("/api/update/"):   # the timer's own firmware update (src/fw_update.cpp)
             q = parse_qs(urlparse(self.path).query)
             if q.get("token", [""])[0] not in live_sessions():
@@ -781,7 +833,10 @@ class Handler(SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             if q.get("token", [""])[0] not in live_sessions():
                 return self.reply({"ok": False, "reason": "login"}, 403)
-            if not raw or len(raw) > 256 * 1024:
+            by, base = (int(q.get(k, ["0"])[0]) for k in ("by", "base"))
+            if base and base != TOUR_REV[0] and TOUR_LAST != [by, base, TOUR_REV[0]]:   # made from an older version
+                return self.reply({"ok": False, "reason": "stale"}, 412)
+            if not raw or len(raw) > 512 * 1024:
                 return self.reply({"ok": False, "reason": "size"}, 413)
             TOUR.clear()
             TOUR.update(d or {})
@@ -789,8 +844,10 @@ class Handler(SimpleHTTPRequestHandler):
                 sd = q.get("sd", [""])[0]
                 name = sd + ".json" if re.fullmatch(r"tourp_\d{1,16}", sd) else "tour_progress.json"
                 SD_FILES[name] = (raw, int(time.time()))
-            broadcast({"type": "tour_changed"})
-            return self.reply({"ok": True})
+            TOUR_REV[0] += 1
+            TOUR_LAST[:] = [by, base, TOUR_REV[0]]
+            broadcast({"type": "tour_changed", "rev": TOUR_REV[0], "by": by, **({"more": True} if "more" in q else {})})
+            return self.reply({"ok": True, "rev": TOUR_REV[0]})
         if p == "/api/notify":
             if "cal" in d:
                 NOTIFY["vbatRatio"] = round(NOTIFY["vbatRatio"] * float(d["cal"]) / mock_vbat(), 3)
@@ -861,7 +918,7 @@ class Handler(SimpleHTTPRequestHandler):
                 pid = len(state["pilots"]) - 1
             else:
                 state["pilots"][pid].update(rec)
-            broadcast({"type": "active_update", "pilots": active_json()})
+            broadcast(active_msg())
             return self.reply({"ok": True, "id": pid})
         if p == "/api/pilots/delete":
             rc = state["race"]
@@ -873,7 +930,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({"ok": True})
         if p == "/api/active":
             state["active"] = list(d["slots"])[:8]
-            broadcast({"type": "active_update", "pilots": active_json()})
+            broadcast(active_msg())
             return self.reply({"ok": True})
         if p == "/api/calib":
             state["pilots"][d["id"]].update(enter=d["enter"], exit=d["exit"])
@@ -1057,7 +1114,8 @@ class Handler(SimpleHTTPRequestHandler):
             mine = [l for l in r["laps"] if l["slot"] == slot]
             ts = now_ms()
             lap_ms = ts - (mine[-1]["ts"] if mine else int(r["t0"] * 1000))
-            r["laps"].append({"slot": slot, "lapTime": lap_ms, "ts": ts})
+            if len(r["laps"]) < MAX_LAPS:
+                r["laps"].append({"slot": slot, "lapTime": lap_ms, "ts": ts})
             broadcast({"type": "lap", "pilot": slot, "lapTime": lap_ms, "lapCount": len(mine) + 1, "ts": ts})
             return self.reply({"ok": True})
         if p == "/api/radio_uid":
@@ -1146,7 +1204,9 @@ if __name__ == "__main__":
                 broadcast({"type": "c5", "cpuTemp": 47 + (n // 10) % 3, "wifi": mock_wifi(n), "bat": ({"vbat": mock_vbat(), **({"low": True} if mock_vbat() < NOTIFY["vbatAlarm"] else {})} if NOTIFY["vbatOn"] else {}), "online": True, "scanning": True, "state": "SCAN", "fw": "1.0", "gain": 30,
                            "records": n * 100 * act, "gaps": 0, "bad": 0,
                            "rate": [1000 if a >= 0 else 0 for a in state["active"]], "elrs": {"enabled": state["elrs"]["enabled"], "connected": state["elrs"]["enabled"], "peer": "UART",
-                           "watch": link_watch(), "linkAge": 0 if any(l.get("reporting") is not None for l in RADIOS.values()) else -1},
+                           "watch": link_watch(), "linkAge": 0 if any(l.get("reporting") is not None for l in RADIOS.values()) else -1,
+                           "rdFilter": link_watch(), "rdIgn": 0, "rxLost": 0, "rdN": 0, "pace": int(link_watch()),
+                           **({"rdAns": 1 if link_watch() else 0} if state["elrs"]["rdBind"] else {})},
                            "links": links_json(), "cand": cand_json(),
                            "race": {"run": r["running"], "paused": r["paused"], "el": int(race_elapsed() * 1000),
                                     "now": now_ms(), "laps": len(r["laps"]), "epoch": r["epoch"],

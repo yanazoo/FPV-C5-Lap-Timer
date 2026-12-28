@@ -88,6 +88,39 @@ function toast(msg, dur) {
   t._hideTimer=setTimeout(()=>t.classList.remove('show'),dur);
 }
 
+// A request that gives up after ms: without a limit, one lost on a busy WiFi
+// stays open for a minute or more, and whatever waits for it with it.
+// read(response) is inside the limit too. A long answer (the tournament of a
+// large meeting) gets the time a weak WiFi needs for it.
+function longTime(ms,bytes){return ms+bytes/15;}   // 15 KB/s
+async function fetchT(url,opt,ms,read){
+  var ac=typeof AbortController==='function'?new AbortController():null,to=0;
+  var limit=t=>{clearTimeout(to);if(ac)to=setTimeout(()=>ac.abort(),t);};
+  limit(ms);
+  try{
+    var r=await fetch(url,Object.assign({cache:'no-store',signal:ac?ac.signal:undefined},opt||{}));
+    if(!read)return r;
+    limit(longTime(ms,+r.headers.get('Content-Length')||0));
+    return await read(r);
+  }finally{clearTimeout(to);}
+}
+// Says so when the timer's answer takes its time (a weak WiFi), or the page
+// looks frozen. Returns what to call once it is there.
+function sayWaiting(text){
+  var t=document.getElementById('statusMsg'),to=setTimeout(()=>toast(text,90000),1500);
+  return ()=>{clearTimeout(to);if(t&&t.textContent===text)t.classList.remove('show');};
+}
+// For what may be sent twice without harm: no answer within ms, sent again.
+var T_WAITING='⏳ タイマーの返事を待っています…';
+async function postT(url,obj,ms){
+  var done=sayWaiting(T_WAITING);
+  var send=()=>fetchT(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)},ms);
+  try{
+    try{return await send();}
+    catch(e){await new Promise(r=>setTimeout(r,500));return await send();}
+  }finally{done();}
+}
+
 function pad(n,w){return String(n).padStart(w,'0');}
 function fmt(ms){if(!ms)return'--:--.---';var m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000),f=ms%1000;return m+':'+pad(s,2)+'.'+pad(f,3);}
 function fmtTimer(ms){var h=Math.floor(ms/3600000),m=Math.floor((ms%3600000)/60000),s=Math.floor((ms%60000)/1000),cs=Math.floor((ms%1000)/10);if(h>0)return pad(h,2)+':'+pad(m,2)+':'+pad(s,2)+'.'+pad(cs,2);return pad(m,2)+':'+pad(s,2)+'.'+pad(cs,2);}
@@ -146,7 +179,7 @@ function tabLoad(tab){
   }
   if(tab==='sd') refreshSdFiles();
   if(tab==='log'&&typeof loadLog==='function') loadLog();
-  if(tab==='tour'&&typeof loadTour==='function')loadTour();
+  if(tab==='tour'&&typeof tourOpened==='function')tourOpened();
   if(tab==='config'){
     if(typeof loadPasswordField==='function')loadPasswordField();
     loadElrsSettings();loadNetSettings();loadConnLimits();loadSysInfo();loadNotify();loadFwInfo();renderC5Status();renderVoiceInfo();
