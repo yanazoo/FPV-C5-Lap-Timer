@@ -8,6 +8,9 @@
 > - **Latest release** (notes, prebuilt files): https://github.com/yanazoo/FPV-C5-Lap-Timer/releases/latest
 > - The timer also updates itself from Settings → "⬆️ ファーム更新" (online or from files); see [Build and flash](#build-and-flash).
 
+> [!NOTE]
+> 🔰 **First time here?** Start with [Quick start](#quick-start).
+
 ### Up to 8 quads timed at once
 
 - **One receiver times up to 8 quads at the same time** (8 channels; each quad is told apart by its VTX frequency).
@@ -318,6 +321,23 @@ with telemetry nobody answered and dropped flips). Settings says
 "RD送信機への応答 常時" when it does. Goggles on the director's bind phrase are
 better left off: if they take the switch first, the radio doesn't send it again
 for a bridge that missed it.
+
+## Quick start
+
+From power-on to a first timed race. The web UI is in Japanese; the button names are given as shown. ([Full guide with pictures, in Japanese](docs/manual/beginner.md))
+
+1. **Open the page.** Put the timer right beside the gate and power it. Join the WiFi `FPV-C5-LT` (password `fpv-c5-lt`), then open `http://20.0.0.1`. If the phone says there is no internet, stay connected; that is normal.
+2. **Log in** with **Login** at the top right (first password: `admin`). The **C5** lamp should be green. Change both passwords in the settings before using the timer in public.
+3. **Add a pilot**: 設定 (settings) → 👥 パイロット情報 → **＋ 追加**. Enter the name, choose the quad's video channel under **VTX**, press **登録**, then change 未割当 to one of **Ch1–Ch8** in the list. Everybody flying together needs a different video channel.
+4. **Set the gate levels**: open **Calib** and tap the pilot's name. The low part of the graph is the floor, the top of a pass is the peak. Put **Enter** about halfway between them and **Exit** 20–50 below Enter, but above the floor. (Floor 120, peak 509: Enter 310, Exit 280.)
+5. **Race**: on the Race tab press **▶ スタート** (start), fly, **■ ストップ** (stop), then **クリア** (clear) for the next race. The first pass is the holeshot and starts lap 1. Clearing saves the race if an SD card is in; without one the result is gone.
+
+| Problem | Try |
+|---|---|
+| No laps at all | Same video channel in the pilot's entry and on the quad? No peak above Enter: lower Enter |
+| Laps missed now and then | Lower Enter |
+| One pass counted twice | Lower Exit, then lengthen クールダウン (cooldown) in the settings |
+| Laps without passing the gate | Raise Enter; keep waiting quads off or away from the gate |
 
 ## Racing
 
