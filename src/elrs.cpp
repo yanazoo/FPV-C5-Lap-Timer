@@ -77,6 +77,19 @@ uint32_t rdListenAt = 0;       // when the bridge was last pointed at the RD
 // arrives: over netpack it can take tens of ms to come back, by which time
 // the next OSD burst has already moved the bridge to a pilot's UID.
 bool    bridgeFilter = false;
+// Pacing (UART bridge v2.3.11+: kBridgeCapSync in its kBridgeSetListen
+// answer): each pilot's burst ends with kBridgeSync, answered once it has
+// gone out over the radio. On a busy channel (a meeting with 20 radios on)
+// the bridge takes longer for a burst than the UART: sent on regardless, the
+// OSD piled up in the bridge until its buffer overflowed, and rows were lost
+// or shown to the wrong pilot. Now the bridge has the burst it is sending and
+// the next one; the others wait here, where a new lap can still go first.
+const uint8_t  kSyncAhead = 2;
+const uint32_t SYNC_WAIT_MS = 500;   // no answer for this long: go on without it
+bool     bridgeSync = false;
+bool     bridgeAnswersRd = false;    // kBridgeCapRdAnswer
+uint8_t  syncSent = 0, syncSeen = 0;
+uint8_t  syncMissed = 0;             // answers that didn't come, in a row
 // The bridge answered kBridgeLinkWatch: it reports pilots' radio links. It
 // answers every request (one each LISTEN_CFG_MS), so an answer older than
 // WATCH_ACK_MS means the bridge is gone (a UART bridge unplugged or
@@ -164,12 +177,37 @@ struct TransportOut : osd::Output {
     // OSD (a race meeting), a round of bursts is over 100 ms, and the race
     // director's switch must not sit in (or overflow) the UART buffer.
     void burstDone() override {
+        if (transport == 1 && bridgeSync) {
+            waitForBridge();
+            return;
+        }
         flush();
         uint32_t t0 = millis();
         do {
             readUart();
             vTaskDelay(pdMS_TO_TICKS(3));
         } while (millis() - t0 < 15);
+    }
+    // The bridge paces: go on when fewer than kSyncAhead bursts are there.
+    void waitForBridge() {
+        uint8_t f[msp::kMaxFrame];
+        syncSent++;
+        size_t n = msp::encode(msp::kBridgeSync, &syncSent, 1, f, sizeof f);
+        write(f, n);
+        flush();
+        uint32_t t0 = millis();
+        do {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            readUart();
+            if ((uint8_t)(syncSent - syncSeen) < kSyncAhead) return;
+        } while (millis() - t0 < SYNC_WAIT_MS);
+        // Unplugged, rebooting, or an answer got lost: don't hold up the
+        // others. After a few, back to the fixed wait until it answers again
+        // (kBridgeSetListen, every LISTEN_CFG_MS).
+        syncSeen = syncSent;
+        if (++syncMissed < 3) return;
+        bridgeSync = false;
+        Serial.println("[ELRS] no answer from the bridge: OSD pacing off");
     }
 };
 
@@ -322,6 +360,16 @@ void onFrame() {
         bool on = parser.size() >= 1 && parser.payload()[0] == 1;
         if (on != bridgeFilter) Serial.printf("[ELRS] bridge listen filter %s\n", on ? "on" : "off");
         bridgeFilter = on;
+        bool sync = parser.size() >= 2 && (parser.payload()[1] & msp::kBridgeCapSync);
+        if (sync && !bridgeSync) syncSeen = syncSent, syncMissed = 0;
+        if (sync != bridgeSync) Serial.printf("[ELRS] bridge OSD pacing %s\n", sync ? "on" : "off");
+        bridgeSync = sync;
+        bool ans = parser.size() >= 2 && (parser.payload()[1] & msp::kBridgeCapRdAnswer);
+        if (ans != bridgeAnswersRd) Serial.printf("[ELRS] bridge answers the RD's radio %s\n", ans ? "all the time" : "between the OSD only");
+        bridgeAnswersRd = ans;
+    } else if (parser.function() == msp::kBridgeSync && parser.size() >= 1) {
+        syncSeen = parser.payload()[0];
+        syncMissed = 0;
     } else if (parser.function() == msp::kBridgeLinkWatch) {
         bool on = parser.size() >= 1 && parser.payload()[0] == 1;
         if (on != bridgeLinkWatch) Serial.printf("[ELRS] bridge link watch %s\n", on ? "on" : "off");
@@ -379,6 +427,8 @@ void disconnect() {
     if (uartOpen) Serial2.end(), uartOpen = false;
     uartMode = false;
     bridgeFilter = false;
+    bridgeSync = false;
+    bridgeAnswersRd = false;
     bridgeLinkWatch = false;
     watchTries = 0;
     setStatus(false, "");
@@ -475,6 +525,8 @@ void serviceTransport(uint32_t now) {
             rdListenDue = rdValid;
             listenCfgDue = true;
             bridgeFilter = false;
+            bridgeSync = false;
+            bridgeAnswersRd = false;
             bridgeLinkWatch = false;
             watchTries = 0;
             out.len = 0;
@@ -545,18 +597,28 @@ void handle(const Event& e, uint32_t now) {
 
 void elrsTask(void*) {
     refreshConfig();
+    bool     more = false;    // OSD that is due already still has to go out
+    uint32_t idleAt = 0;
     for (;;) {
         serviceTransport(millis());
         // Sleep until an event arrives (a lap goes out at once) or 20 ms
         // pass (race clock, delayed clears, transport).
         Event e;
-        if (xQueueReceive(evQ, &e, pdMS_TO_TICKS(20)) == pdTRUE) {
+        if (xQueueReceive(evQ, &e, more ? 0 : pdMS_TO_TICKS(20)) == pdTRUE) {
             do handle(e, millis());
             while (xQueueReceive(evQ, &e, 0) == pdTRUE);
         }
-        engine.tick(millis());
-        askVtx(millis());
-        listenForRd(millis());
+        // A bridge that paces: one pilot's burst at a time. A round of the
+        // race clock and of the repeats takes most of a second on a busy
+        // channel, and a lap that comes in meanwhile goes out next, not after
+        // it. Any other: all that is due.
+        if (transport == 1 && bridgeSync) more = engine.step(millis());
+        else engine.tick(millis()), more = false;
+        if (!more || millis() - idleAt >= 1000) {   // at least once a second
+            idleAt = millis();
+            askVtx(idleAt);
+            listenForRd(idleAt);
+        }
         out.flush();
     }
 }
@@ -648,6 +710,8 @@ ElrsRdDiag elrsRdDiag() {
     d.heard = rdHeard;
     d.heardAgoMs = d.heard ? millis() - at : 0;
     d.heardOn = rdHeardState != 0;
+    d.pace = transport == 1 ? (bridgeSync ? 1 : 0) : -1;
+    d.answers = !rdValid || !bridgeFilter ? -1 : bridgeAnswersRd ? 1 : bridgeSync ? 2 : 0;
     return d;
 }
 

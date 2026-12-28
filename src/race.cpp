@@ -518,6 +518,8 @@ void sendC5Status() {
             el["rdAgo"] = rd.heardAgoMs / 1000;
             el["rdOn"]  = rd.heardOn;
         }
+        if (rd.pace >= 0) el["pace"] = rd.pace;
+        if (rd.answers >= 0) el["rdAns"] = rd.answers;
     }
     pilotLinkToJson(el, d["links"].to<JsonArray>(), d["cand"].to<JsonArray>());
     // The race as the timer sees it, once a second: a browser that missed a
@@ -544,7 +546,7 @@ void sendC5Status() {
     // Viewers: the header's lamps and the race. The rest is for the settings
     // tab, two thirds of the message, to every phone every second.
     for (const char* k : {"fw", "gain", "records", "gaps", "bad", "sentMin", "fault", "rate", "links", "cand"}) d.remove(k);
-    for (const char* k : {"version", "bytes", "watch", "linkAge", "rdFilter", "rdIgn", "rxLost", "rdN", "rdAgo", "rdOn"}) el.remove(k);
+    for (const char* k : {"version", "bytes", "watch", "linkAge", "rdFilter", "rdIgn", "rxLost", "rdN", "rdAgo", "rdOn", "pace", "rdAns"}) el.remove(k);
     serializeJson(d, brief);
     wsStatus(full, brief);
 }

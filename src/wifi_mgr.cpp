@@ -257,7 +257,8 @@ void netBegin() {
         // point never sleeps, which is why host mode was fine.
         WiFi.setSleep(false);
         staMode = true;
-        staSinceMs = staEventAt = millis();
+        staSinceMs = millis();
+        staEventAt = staSinceMs;
         rtcStaTrying = kStaTrying;
         if (netModeSw && netSwClosed == 0)
             Serial.printf("[WiFi] client: joining \"%s\" (mode switch: no AP fallback)\n", staSsid.c_str());

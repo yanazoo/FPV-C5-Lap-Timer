@@ -310,9 +310,14 @@ director's bind phrase ("ディレクターバインドフレーズ") and pick t
 kind: **toggle** (a switch that stays put: on starts, off stops) or **push**
 (a button: each press starts or stops; presses within 1.5 s count once). On
 the TX, assign the switch to Lua → Backpack → **DVR Rec**. The radio sends
-the switch once per flip: use the ELRS Backpack bridge from elrs-netpack **v2.12+**,
-which also hears it while sending the OSD on a pilot's UID (older bridges
-missed flips during the OSD and reacted only sometimes).
+the switch once per flip: use the newest ELRS Backpack bridge (elrs-netpack
+**v2.3.11+**). It also hears the switch while sending the OSD on a pilot's UID, and
+answers the director's radio all the time, so everybody, the director included,
+can leave **Backpack → Telemetry** on (with older bridges that radio filled up
+with telemetry nobody answered and dropped flips). Settings says
+"RD送信機への応答 常時" when it does. Goggles on the director's bind phrase are
+better left off: if they take the switch first, the radio doesn't send it again
+for a bridge that missed it.
 
 ## Racing
 
@@ -460,8 +465,9 @@ Radios without the VTX Administrator say nothing about their VTX.
 
 Needs: the pilot's ELRS 3.4+ TX with a backpack, Lua **Backpack → Telemetry =
 ESPNOW** (3.4.x: **On**; telemetry to the handset is unchanged); the ESP-NOW
-bridge from elrs-netpack **v2.11+** (UART or through the netpack); ELRS OSD on
-in the timer's settings. With Telemetry on, the TX backpack sends the TX's
+bridge from elrs-netpack **v2.11+** (UART or through the netpack; the newest,
+**v2.3.11+**, for a meeting with everybody's Telemetry on or for the director's
+switch); ELRS OSD on in the timer's settings. With Telemetry on, the TX backpack sends the TX's
 link statistics (LQ) by ESP-NOW to its own bind-phrase address; the bridge
 listens for them and tells the timer which pilots are linked.
 
@@ -509,6 +515,10 @@ To cover lost packets:
 - **ELRS Backpack bridge**: **connectionless** (broadcast, no ACK wait, no retries),
   each update sent **3 times** at least 3 ms apart. Goggles that are off
   don't delay anyone; two goggles on one bind phrase both show the OSD.
+- **A channel full of radios** (20 or so with Telemetry on): with a UART bridge
+  v2.3.11+ the timer hands over one pilot's OSD at a time, the next when it
+  has gone out on the air (Settings: "OSD 混雑対策 有効"). A new lap goes to the
+  front. Nothing is sent less often; repeats that got late still go out.
 - In client mode, put the router on 2.4 GHz **channel 6–11** (ESP-NOW is
   fixed to channel 1).
 

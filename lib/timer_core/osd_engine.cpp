@@ -174,13 +174,29 @@ void Engine::flush(int r, bool hard, bool clockTick) {
     // screen every kFullFrameMs anyway.
     if (changed) {
         bool pending = refreshLeft_[r] > 0;
-        int want = cleared ? kClearRepeats : kRefreshRepeats;
+        int want = (cleared ? kClearRepeats : kRefreshRepeats) + lateRefreshes(r);
+        if (want > kMaxOwed) want = kMaxOwed;
         if (refreshLeft_[r] < want) refreshLeft_[r] = (uint8_t)want;
         if (!pending) schedule(now_ + kRefreshMs, Act::Refresh, r, -1, -1, -1);
         bool settling = settleLeft_[r] > 0;
         settleLeft_[r] = kSettleRepeats;   // still due once the clock stops
         if (!settling) schedule(now_ + kSettleFirstMs, Act::Settle, r, -1, -1, -1);
     }
+}
+
+// The quick repeats of an earlier change that should have gone out by now but
+// still wait (a busy channel, the transport paces): they are sent as well as
+// the new change's, so that a busy channel doesn't make the bursts fewer.
+int Engine::lateRefreshes(int r) const {
+    if (!paced_ || !refreshLeft_[r]) return 0;
+    for (auto& a : actions_) {
+        if (!a.used || a.kind != Act::Refresh || a.rcpt != r) continue;
+        int32_t late = (int32_t)(now_ - a.due);
+        if (late < 0) return 0;
+        int n = 1 + (int)(late / (int32_t)kRefreshMs);
+        return n < refreshLeft_[r] ? n : refreshLeft_[r];
+    }
+    return 0;
 }
 
 // ── timed actions ──────────────────────────────────────────────────────────
@@ -269,36 +285,60 @@ void Engine::showCount(uint32_t n) {
 }
 
 void Engine::tick(uint32_t now) {
+    paced_ = false;
+    while (runNext(now)) {}
+}
+
+bool Engine::step(uint32_t now) {
+    paced_ = true;
+    return runNext(now);
+}
+
+// The most urgent burst that is due, if any.
+bool Engine::runNext(uint32_t now) {
     now_ = now;
+    // The clock moved on: a round of it, one recipient a step. Each gets the
+    // time as it is then. The next round starts when this one is through, so
+    // everybody's clock runs even if a round takes over a second.
     if (clockRunning_) {
         char msg[12];
         clockText(now - clockBase_, msg, sizeof msg);
-        if (strcmp(msg, lastClock_) != 0) {
+        if (!clockLeft_ && strcmp(msg, lastClock_) != 0) {
             strcpy(lastClock_, msg);
-            for (int r = 0; r < kRecipients; ++r) {
-                if (!isBroadcast(r)) continue;
-                clearRow(r, opt_.raceClock.row);   // "100:00" centres one column left
-                setText(r, opt_.raceClock, msg);
-                // The whole screen for a few seconds after a change (the
-                // settle window: repairs a lost write within a second) and
-                // every kFullFrameMs; otherwise just the clock row.
-                bool full = !lightClock_ || settleLeft_[r] > 0 ||
-                            (int32_t)(now - lastFull_[r]) >= (int32_t)kFullFrameMs;
-                if (!full) flushClock(r);
-                else flush(r, false, true);
-            }
+            clockLeft_ = kRecipients;
         }
+    } else {
+        clockLeft_ = 0;
     }
+    while (clockLeft_ && !isBroadcast(kRecipients - clockLeft_)) --clockLeft_;
     // Earliest first, so redraws and clears of one recipient keep their order.
-    for (;;) {
-        Action* next = nullptr;
-        for (auto& a : actions_)
-            if (a.used && (int32_t)(now - a.due) >= 0 && (!next || (int32_t)(a.due - next->due) < 0)) next = &a;
-        if (!next) break;
-        now_ = next->due;   // refreshes scheduled from here count from when it was due
-        runAction(now, *next);
-        now_ = now;
+    Action* next = nullptr;
+    for (auto& a : actions_)
+        if (a.used && (int32_t)(now - a.due) >= 0 && (!next || (int32_t)(a.due - next->due) < 0)) next = &a;
+    // The clock before the repeats, unless they have waited long already.
+    if (clockLeft_ && (!next || now - next->due < kClockFirstMs)) {
+        clockTick(kRecipients - clockLeft_--, now);
+        return true;
     }
+    if (!next) return false;
+    now_ = next->due;   // refreshes scheduled from here count from when it was due
+    runAction(now, *next);
+    now_ = now;
+    return true;
+}
+
+void Engine::clockTick(int r, uint32_t now) {
+    char msg[12];
+    clockText(now - clockBase_, msg, sizeof msg);
+    clearRow(r, opt_.raceClock.row);   // "100:00" centres one column left
+    setText(r, opt_.raceClock, msg);
+    // The whole screen for a few seconds after a change (the settle window:
+    // repairs a lost write within a second) and every kFullFrameMs; otherwise
+    // just the clock row.
+    bool full = !lightClock_ || settleLeft_[r] > 0 ||
+                (int32_t)(now - lastFull_[r]) >= (int32_t)kFullFrameMs;
+    if (!full) flushClock(r);
+    else flush(r, false, true);
 }
 
 // ── race events ────────────────────────────────────────────────────────────
@@ -344,6 +384,7 @@ void Engine::onRaceStart(uint32_t now, uint32_t elapsedMs, uint32_t countdownSec
     now_ = now;
     ++stageToken_;
     clockDownSec_ = countdownSec;
+    clockLeft_ = 0;
     if (opt_.showRaceClock) {
         clockRunning_ = true;
         clockBase_ = now - elapsedMs;

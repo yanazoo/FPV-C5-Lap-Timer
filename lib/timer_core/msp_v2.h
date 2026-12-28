@@ -21,7 +21,17 @@ constexpr uint16_t kElrsBackpackSetRecordingState = 0x0305;
 // elrs-netpack's ESP-NOW bridge (v2.9+): pass on only what it hears from this
 // UID (payload: 6-byte UID; empty clears). The bridge answers with the same
 // function, payload 1 = filter on.
+// v2.3.11+: a second payload byte says what else the bridge can do.
 constexpr uint16_t kBridgeSetListen = 0x0F01;
+constexpr uint8_t  kBridgeCapSync   = 0x01;   // answers kBridgeSync
+// The bridge's radio answers what is sent to this UID all the time, also
+// while OSD goes out under the pilots' UIDs (its second WiFi interface has the
+// RD's UID): the RD's radio, its telemetry on, doesn't fill up with frames
+// nobody answered and drop the switch.
+constexpr uint8_t  kBridgeCapRdAnswer = 0x02;
+// payload [n]: answered with the same [n] once everything sent before it has
+// gone out over the radio.
+constexpr uint16_t kBridgeSync      = 0x0F06;
 // elrs-netpack's ESP-NOW bridge (v2.11+): watch for pilots' TX backpacks
 // sending link statistics (Backpack > Telemetry = ESPNOW) for the next 20 s
 // (payload [1]; [0] stops). Answered with the same function, payload [1].
