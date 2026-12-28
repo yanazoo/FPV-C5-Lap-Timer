@@ -32,7 +32,7 @@ QueueHandle_t evQ;
 WiFiClient    client;
 msp::Parser   parser;
 bool          uartOpen = false;
-void          readUart();   // below: the bridge's frames from the UART buffer
+bool          readBridge();   // below: the bridge's frames, from the UART or the netpack
 
 // Diagnostics for the race director's switch (status and the log tab).
 // Bytes from the UART bridge lost because its receive buffer was full (the
@@ -77,19 +77,39 @@ uint32_t rdListenAt = 0;       // when the bridge was last pointed at the RD
 // arrives: over netpack it can take tens of ms to come back, by which time
 // the next OSD burst has already moved the bridge to a pilot's UID.
 bool    bridgeFilter = false;
-// Pacing (UART bridge v2.3.11+: kBridgeCapSync in its kBridgeSetListen
-// answer): each pilot's burst ends with kBridgeSync, answered once it has
-// gone out over the radio. On a busy channel (a meeting with 20 radios on)
-// the bridge takes longer for a burst than the UART: sent on regardless, the
-// OSD piled up in the bridge until its buffer overflowed, and rows were lost
-// or shown to the wrong pilot. Now the bridge has the burst it is sending and
-// the next one; the others wait here, where a new lap can still go first.
+// Pacing (bridge v2.3.11+, on the UART or behind the netpack: kBridgeCapSync
+// in its kBridgeSetListen answer): each pilot's burst ends with kBridgeSync,
+// answered once it has gone out over the radio. On a busy channel (a meeting
+// with 20 radios on) the bridge takes longer for a burst than the UART: sent
+// on regardless, the OSD piled up in the netpack and the bridge until its
+// buffer overflowed, and rows were lost or shown to the wrong pilot. Now the
+// bridge has the burst it is sending and the next one; the others wait here,
+// where a new lap can still go first.
 const uint8_t  kSyncAhead = 2;
 const uint32_t SYNC_WAIT_MS = 500;   // no answer for this long: go on without it
 bool     bridgeSync = false;
 bool     bridgeAnswersRd = false;    // kBridgeCapRdAnswer
 uint8_t  syncSent = 0, syncSeen = 0;
 uint8_t  syncMissed = 0;             // answers that didn't come, in a row
+bool     syncLost = false;           // it paced, and stopped answering
+// Just connected, the OSD waits until the bridge has said whether it paces, at
+// most CAPS_WAIT_MS (an older bridge, or none). Sent at once, all that was due
+// in a race got into the netpack ahead of the question, and the bridge's
+// buffer overflowed before its answer came.
+const uint32_t CAPS_WAIT_MS = 1000;
+bool     capsWait = false;
+uint32_t capsWaitAt = 0;
+// Behind the netpack the WiFi's delays come on top, and with two bursts ahead
+// the bridge ran dry each time: fewer bursts went out. So with a burst the
+// netpack is asked for its version (it answers by itself, once the burst is
+// through its UART), and for every kLateBurstMs that the answer is late, one
+// more burst may go ahead, for a while after it as well: the next delay then
+// finds enough of them in the bridge.
+const uint32_t kLateBurstMs = 35;    // what a burst takes on the UART
+const uint32_t kLateMaxMs   = 450;   // 14 bursts: they fit the bridge's buffer (8 KB)
+bool     echoAsked = false;          // the netpack hasn't answered yet
+uint32_t echoDue = 0;                // when it should have, had the WiFi taken no time
+uint32_t wifiLate = 0;               // how late it was lately [ms]
 // The bridge answered kBridgeLinkWatch: it reports pilots' radio links. It
 // answers every request (one each LISTEN_CFG_MS), so an answer older than
 // WATCH_ACK_MS means the bridge is gone (a UART bridge unplugged or
@@ -106,12 +126,28 @@ bool     listenCfgDue = false;
 uint32_t listenCfgAt = 0;
 const uint32_t RD_RELISTEN_MS = 2000;   // idle: point the bridge at the RD again
 const uint32_t LISTEN_CFG_MS  = 5000;   // resend the filter (a rebooted bridge)
+const uint32_t LISTEN_LOST_MS = 1000;   // the same while syncLost
 uint32_t uartParkAt = 0;
 bool     uartMode = false;   // the UART bridge is the selected transport
 
 portMUX_TYPE stMux = portMUX_INITIALIZER_UNLOCKED;
 ElrsStatus   st = {};
 char         lostWhy[24] = "";   // why the netpack connection ended (event log)
+
+// The netpack holds its next frame back until this side has acknowledged the
+// last one (Nagle's algorithm), and lwIP sends the acknowledgement along with
+// the next data, or up to 0.25 s later: the race director's switch and the
+// bridge's answers (pacing, above) came that late. So after a frame from
+// there, with nothing else to send, a single 0 takes it along; the netpack's
+// MSP parser skips it (a frame starts with '$').
+bool ackDue = false;
+void ackNetpack() {
+    if (!ackDue) return;
+    ackDue = false;
+    int fd = client.fd();
+    const uint8_t skip = 0;
+    if (transport != 1 && fd >= 0) send(fd, &skip, 1, MSG_DONTWAIT);
+}
 
 // Send over TCP without giving up the connection when lwIP is short of
 // buffers. WiFiClient::write() closes the socket on any error but EAGAIN,
@@ -126,6 +162,7 @@ bool tcpSend(const uint8_t* d, size_t n) {
     while (n) {
         int r = send(fd, d, n, MSG_DONTWAIT);
         if (r > 0) {
+            ackDue = false;   // went along
             d += r;
             n -= (size_t)r;
             continue;
@@ -177,14 +214,15 @@ struct TransportOut : osd::Output {
     // OSD (a race meeting), a round of bursts is over 100 ms, and the race
     // director's switch must not sit in (or overflow) the UART buffer.
     void burstDone() override {
-        if (transport == 1 && bridgeSync) {
+        if (bridgeSync) {
             waitForBridge();
             return;
         }
         flush();
         uint32_t t0 = millis();
         do {
-            readUart();
+            readBridge();
+            ackNetpack();
             vTaskDelay(pdMS_TO_TICKS(3));
         } while (millis() - t0 < 15);
     }
@@ -194,20 +232,44 @@ struct TransportOut : osd::Output {
         syncSent++;
         size_t n = msp::encode(msp::kBridgeSync, &syncSent, 1, f, sizeof f);
         write(f, n);
-        flush();
         uint32_t t0 = millis();
+        if (transport != 1) {
+            if ((int32_t)(relayedAt - t0) < 0) relayedAt = t0;
+            relayedAt += len * 1000 / (ELRS_UART_BAUD / 10);
+            if (!echoAsked) {
+                n = msp::encode(msp::kElrsGetBackpackVersion, nullptr, 0, f, sizeof f);
+                write(f, n);
+                echoAsked = true;
+                echoDue = relayedAt;
+            }
+            if (wifiLate) wifiLate--;
+        }
+        flush();
         do {
             vTaskDelay(pdMS_TO_TICKS(2));
-            readUart();
-            if ((uint8_t)(syncSent - syncSeen) < kSyncAhead) return;
+            if (!readBridge()) break;   // the netpack is gone: nobody will answer
+            if ((uint8_t)(syncSent - syncSeen) < kSyncAhead + lateBursts()) return;
+            ackNetpack();
         } while (millis() - t0 < SYNC_WAIT_MS);
         // Unplugged, rebooting, or an answer got lost: don't hold up the
-        // others. After a few, back to the fixed wait until it answers again
-        // (kBridgeSetListen, every LISTEN_CFG_MS).
-        syncSeen = syncSent;
-        if (++syncMissed < 3) return;
+        // others, one burst goes ahead. After a few, back to the fixed wait
+        // until it answers again (kBridgeSetListen, every LISTEN_LOST_MS). Not
+        // when the netpack doesn't answer either: that is the WiFi, and OSD
+        // sent without pacing would pile up behind it.
+        syncSeen++;
+        if (echoAsked || ++syncMissed < 3) return;
         bridgeSync = false;
+        syncLost = true;
         Serial.println("[ELRS] no answer from the bridge: OSD pacing off");
+    }
+    // More of them for the WiFi's delays (wifiLate).
+    uint32_t relayedAt = 0;   // when the netpack is through with all of them
+    uint32_t lateBursts() {
+        if (transport == 1) return 0;
+        int32_t late = echoAsked ? (int32_t)(millis() - echoDue) : 0;
+        if (late > (int32_t)kLateMaxMs) late = kLateMaxMs;
+        if (late > (int32_t)wifiLate) wifiLate = late;
+        return wifiLate / kLateBurstMs;
     }
 };
 
@@ -263,7 +325,7 @@ void refreshConfig() {
 // And tell the bridge to pass on only frames from the RD (kBridgeSetListen).
 void listenForRd(uint32_t now) {
     if (!st.connected) return;
-    if (listenCfgDue || now - listenCfgAt >= LISTEN_CFG_MS) {
+    if (listenCfgDue || now - listenCfgAt >= (syncLost ? LISTEN_LOST_MS : LISTEN_CFG_MS)) {
         uint8_t f[msp::kMaxFrame];
         size_t n = msp::encode(msp::kBridgeSetListen, rdUid, rdValid ? 6 : 0, f, sizeof f);
         out.write(f, n);
@@ -356,12 +418,14 @@ void onFrame() {
         portENTER_CRITICAL(&stMux);
         snprintf(st.version, sizeof st.version, "%u.%u", parser.payload()[0], parser.payload()[1]);
         portEXIT_CRITICAL(&stMux);
+        echoAsked = false;
     } else if (parser.function() == msp::kBridgeSetListen) {
         bool on = parser.size() >= 1 && parser.payload()[0] == 1;
         if (on != bridgeFilter) Serial.printf("[ELRS] bridge listen filter %s\n", on ? "on" : "off");
         bridgeFilter = on;
         bool sync = parser.size() >= 2 && (parser.payload()[1] & msp::kBridgeCapSync);
         if (sync && !bridgeSync) syncSeen = syncSent, syncMissed = 0;
+        syncLost = capsWait = false;
         if (sync != bridgeSync) Serial.printf("[ELRS] bridge OSD pacing %s\n", sync ? "on" : "off");
         bridgeSync = sync;
         bool ans = parser.size() >= 2 && (parser.payload()[1] & msp::kBridgeCapRdAnswer);
@@ -393,10 +457,21 @@ void onFrame() {
     }
 }
 
-void readUart() {
-    if (!uartOpen || transport != 1) return;
-    while (Serial2.available())
-        if (parser.feed((uint8_t)Serial2.read())) onFrame();
+// All that has come in from the bridge, over the UART or through the netpack.
+// false: there is no way to it (the netpack's connection is gone).
+bool readBridge() {
+    if (transport == 1) {
+        if (!uartOpen) return false;
+        while (Serial2.available())
+            if (parser.feed((uint8_t)Serial2.read())) onFrame();
+        return true;
+    }
+    if (!client.connected()) return false;
+    while (client.available()) {
+        ackDue = true;
+        if (parser.feed((uint8_t)client.read())) onFrame();
+    }
+    return true;
 }
 
 // What went wrong for the switch, to the serial log and the log tab (at
@@ -422,15 +497,30 @@ void noteRdTrouble(uint32_t now) {
     }
 }
 
+// What was known of the bridge is of the connection before.
+void forgetBridge() {
+    bridgeFilter = false;
+    bridgeSync = false;
+    syncLost = false;
+    bridgeAnswersRd = false;
+    bridgeLinkWatch = false;
+    watchTries = 0;
+}
+
+// Connected: what it can do is asked first of all (listenForRd()).
+void askBridge() {
+    forgetBridge();
+    rdListenDue = rdValid;
+    listenCfgDue = true;
+    capsWait = true;
+    capsWaitAt = millis();
+}
+
 void disconnect() {
     if (client.connected()) client.stop();
     if (uartOpen) Serial2.end(), uartOpen = false;
     uartMode = false;
-    bridgeFilter = false;
-    bridgeSync = false;
-    bridgeAnswersRd = false;
-    bridgeLinkWatch = false;
-    watchTries = 0;
+    forgetBridge();
     setStatus(false, "");
 }
 
@@ -456,11 +546,9 @@ bool tryConnect(IPAddress ip, int timeoutMs = 1500) {
     snprintf(peer, sizeof peer, "%s:%u", ip.toString().c_str(), port);
     lostWhy[0] = '\0';
     setStatus(true, peer);
-    rdListenDue = rdValid;
-    listenCfgDue = true;
-    bridgeFilter = false;
-    bridgeLinkWatch = false;
-    watchTries = 0;
+    askBridge();
+    echoAsked = false;
+    wifiLate = 0;
     Serial.printf("[ELRS] connected to elrs-netpack %s\n", peer);
     uint8_t f[msp::kMaxFrame];
     size_t n = msp::encode(msp::kElrsGetBackpackVersion, nullptr, 0, f, sizeof f);
@@ -522,16 +610,10 @@ void serviceTransport(uint32_t now) {
         if (!uartMode) {   // just opened, or switched over from the netpack
             uartMode = true;
             setStatus(true, "UART");
-            rdListenDue = rdValid;
-            listenCfgDue = true;
-            bridgeFilter = false;
-            bridgeSync = false;
-            bridgeAnswersRd = false;
-            bridgeLinkWatch = false;
-            watchTries = 0;
+            askBridge();
             out.len = 0;
         }
-        readUart();
+        readBridge();
         noteRdTrouble(now);
         return;
     }
@@ -572,8 +654,7 @@ void serviceTransport(uint32_t now) {
         else connectHost();
         return;
     }
-    while (client.available())
-        if (parser.feed((uint8_t)client.read())) onFrame();
+    readBridge();
 }
 
 void handle(const Event& e, uint32_t now) {
@@ -612,7 +693,9 @@ void elrsTask(void*) {
         // race clock and of the repeats takes most of a second on a busy
         // channel, and a lap that comes in meanwhile goes out next, not after
         // it. Any other: all that is due.
-        if (transport == 1 && bridgeSync) more = engine.step(millis());
+        if (capsWait && millis() - capsWaitAt >= CAPS_WAIT_MS) capsWait = false;
+        if (capsWait) more = false;
+        else if (bridgeSync) more = engine.step(millis());
         else engine.tick(millis()), more = false;
         if (!more || millis() - idleAt >= 1000) {   // at least once a second
             idleAt = millis();
@@ -620,6 +703,7 @@ void elrsTask(void*) {
             listenForRd(idleAt);
         }
         out.flush();
+        ackNetpack();
     }
 }
 
@@ -710,7 +794,7 @@ ElrsRdDiag elrsRdDiag() {
     d.heard = rdHeard;
     d.heardAgoMs = d.heard ? millis() - at : 0;
     d.heardOn = rdHeardState != 0;
-    d.pace = transport == 1 ? (bridgeSync ? 1 : 0) : -1;
+    d.pace = bridgeSync;
     d.answers = !rdValid || !bridgeFilter ? -1 : bridgeAnswersRd ? 1 : bridgeSync ? 2 : 0;
     return d;
 }

@@ -59,8 +59,8 @@ constexpr int kRefreshRepeats = 2;   // extra bursts after a change
 // one once the clock stops, and they are rare, so they get more repeats.
 constexpr int kClearRepeats = 4;
 constexpr int kMaxOwed = 12;   // bursts owed to one recipient at most (see lateRefreshes)
-// A tick of the race clock goes before what else is due, unless that has been
-// due for this long (a channel too busy for all of it: neither may starve).
+// A tick of the race clock goes before what else is due. Once that has been
+// due for this long (a channel too busy for all of it), they take turns.
 constexpr uint32_t kClockFirstMs = 1000;
 // How long a row that was emptied is resent as spaces, in every burst.
 constexpr uint32_t kBlankKeepMs = 8000;
@@ -73,6 +73,9 @@ constexpr uint32_t kSettleMs = 1500;
 // While the race clock runs, a tick that only moves the clock sends just
 // that row; the whole screen still goes out at least this often.
 constexpr uint32_t kFullFrameMs = 2000;
+// On a channel too busy for all that is due, not to goggles that had their
+// whole screen less than this long ago.
+constexpr uint32_t kBusyFullMs = 1000;
 constexpr int kLapRepeats = 2;            // LAP_OSD_REPEATS
 constexpr uint32_t kLapRepeatMs = 800;    // LAP_OSD_REPEAT_INTERVAL
 
@@ -237,11 +240,17 @@ private:
     uint32_t sentHash_[kRecipients][kRows] = {};
     uint8_t refreshLeft_[kRecipients] = {};
     uint8_t settleLeft_[kRecipients] = {};
-    uint32_t now_ = 0;   // time of the event being handled
+    uint32_t realNow_ = 0;   // time of the event being handled
+    uint32_t now_ = 0;       // the same, but for a repeat that comes late: when it was due
+    void setNow(uint32_t now) { now_ = realNow_ = now; }
     bool clockRunning_ = false;
     uint32_t clockBase_ = 0;
     char lastClock_[12] = "";
     int  clockLeft_ = 0;   // recipients that still get this clock tick (step)
+    uint32_t clockSec_ = 0;    // second of the last round of clock ticks
+    uint32_t clockOwed_ = 0;   // rounds missed since the start (step)
+    uint8_t fullOwed_[kRecipients] = {};   // whole screens left out on a busy channel
+    bool clockTurn_ = false;   // a repeat went out last
     bool lightClock_ = true;
     bool paced_ = false;          // step() is in use, not tick()
     uint32_t lastFull_[kRecipients] = {};   // when each got its whole screen
@@ -262,7 +271,8 @@ private:
     // Only the race clock row (a light clock tick).
     void flushClock(int r);
     bool runNext(uint32_t now);
-    void clockTick(int r, uint32_t now);
+    void drawClock(int r, uint32_t now);
+    void clockTick(int r, uint32_t now, bool busy);
     int  lateRefreshes(int r) const;
     void composeRow(int r, int row, char* line) const;
     void sendMsp(uint16_t func, const uint8_t* payload, size_t len);

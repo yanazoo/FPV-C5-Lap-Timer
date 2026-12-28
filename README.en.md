@@ -535,10 +535,14 @@ To cover lost packets:
 - **ELRS Backpack bridge**: **connectionless** (broadcast, no ACK wait, no retries),
   each update sent **3 times** at least 3 ms apart. Goggles that are off
   don't delay anyone; two goggles on one bind phrase both show the OSD.
-- **A channel full of radios** (20 or so with Telemetry on): with a UART bridge
-  v2.3.11+ the timer hands over one pilot's OSD at a time, the next when it
-  has gone out on the air (Settings: "OSD 混雑対策 有効"). A new lap goes to the
-  front. Nothing is sent less often; repeats that got late still go out.
+- **A channel full of radios** (20 or so with Telemetry on): with a bridge
+  v2.3.11+, on the UART or behind the netpack (timer v3.1.5+), the timer hands
+  over one pilot's OSD at a time, the next when it has gone out on the air
+  (Settings: "OSD 混雑対策 有効"). A new lap goes to the front. Nothing is sent
+  less often; repeats that got late still go out. Behind the netpack, a WiFi
+  that is slow for a moment lets as many more go ahead, so the bridge doesn't
+  run dry. The race clock and late repeats take turns, so everybody's clock
+  keeps running (in v3.1.4 it could lag or seem to stop on a busy channel).
 - In client mode, put the router on 2.4 GHz **channel 6–11** (ESP-NOW is
   fixed to channel 1).
 

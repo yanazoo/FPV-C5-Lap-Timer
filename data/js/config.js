@@ -440,8 +440,8 @@ function renderC5Status(){
     // it drops the switch.
     if(e.rdAns!=null)h+='<div class="kv"><span>RD送信機への応答</span><b style="color:'+(e.rdAns===1?'var(--ok)':'var(--warn)')+'">'
       +(e.rdAns===1?'常時':'OSD の合間だけ（ブリッジ'+(e.rdAns===2?'の電源を入れ直す）':'を更新）'))+'</b></div>';
-    // A UART bridge that takes the OSD only as fast as the channel lets it
-    // out (v2.3.11 and later): needed with many radios on.
+    // A bridge that takes the OSD only as fast as the channel lets it out
+    // (v2.3.11 and later): needed with many radios on.
     if(e.pace!=null)h+='<div class="kv"><span>OSD 混雑対策</span><b style="color:'+(e.pace?'var(--ok)':'var(--warn)')+'">'
       +(e.pace?'有効':'無効（ブリッジを更新）')+'</b></div>';
   }

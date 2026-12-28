@@ -125,6 +125,9 @@ void Engine::flushClock(int r) {
 
 void Engine::flush(int r, bool hard, bool clockTick) {
     if (!rcpt_[r].enabled) return;
+    // Every whole screen carries the time as it is now: on a busy channel the
+    // clock's own ticks may be a while in coming.
+    if (clockRunning_ && !clockTick) drawClock(r, realNow_);
     bool changed = hard;
     bool cleared = hard;   // something was taken off the screen
     uint8_t p[msp::kMaxPayload];
@@ -141,7 +144,7 @@ void Engine::flush(int r, bool hard, bool clockTick) {
         uint32_t h = rowHash(line);
         if (h != sentHash_[r][row]) {
             sentHash_[r][row] = h;
-            if (!(clockTick && row == opt_.raceClock.row)) changed = true;
+            if (row != opt_.raceClock.row || !(clockTick || clockRunning_)) changed = true;
         }
         bool empty = frames_[r].rows[row].n == 0;
         if (empty) {
@@ -168,7 +171,7 @@ void Engine::flush(int r, bool hard, bool clockTick) {
     p[0] = 0x00;   // back to the bind-phrase UID
     sendMsp(msp::kElrsSetSendUid, p, 1);
     out_.burstDone();
-    lastFull_[r] = now_;
+    lastFull_[r] = realNow_;
     // The quick repeats (within a second) always go out. The slow settle
     // repeats wait while the race clock runs: its ticks resend the whole
     // screen every kFullFrameMs anyway.
@@ -296,7 +299,7 @@ bool Engine::step(uint32_t now) {
 
 // The most urgent burst that is due, if any.
 bool Engine::runNext(uint32_t now) {
-    now_ = now;
+    setNow(now);
     // The clock moved on: a round of it, one recipient a step. Each gets the
     // time as it is then. The next round starts when this one is through, so
     // everybody's clock runs even if a round takes over a second.
@@ -306,37 +309,79 @@ bool Engine::runNext(uint32_t now) {
         if (!clockLeft_ && strcmp(msg, lastClock_) != 0) {
             strcpy(lastClock_, msg);
             clockLeft_ = kRecipients;
+            // Seconds that had no round (the transport held the last one up):
+            // still owed, so that the bursts don't get fewer.
+            uint32_t sec = (now - clockBase_) / 1000;
+            if (paced_ && sec > clockSec_ + 1) clockOwed_ += sec - clockSec_ - 1;
+            if (clockOwed_ > kMaxOwed) clockOwed_ = kMaxOwed;
+            clockSec_ = sec;
         }
     } else {
         clockLeft_ = 0;
+        clockOwed_ = 0;
+    }
+    // What changes a screen (a clear) before the repeats; of each the earliest
+    // first, so redraws and clears of one recipient keep their order.
+    auto repeats = [](const Action& a) { return a.kind == Act::Refresh || a.kind == Act::Settle; };
+    Action* next = nullptr;
+    for (auto& a : actions_) {
+        if (!a.used || (int32_t)(now - a.due) < 0) continue;
+        if (!next || (repeats(a) == repeats(*next) ? (int32_t)(a.due - next->due) < 0 : repeats(*next))) next = &a;
+    }
+    // Nothing is due: time for what is owed, a round of the clock or a whole
+    // screen.
+    if (paced_ && clockRunning_ && !next && !clockLeft_) {
+        if (clockOwed_) {
+            --clockOwed_;
+            clockLeft_ = kRecipients;
+        } else {
+            for (int r = 0; r < kRecipients; ++r) {
+                if (!fullOwed_[r]) continue;
+                --fullOwed_[r];
+                flush(r);
+                return true;
+            }
+        }
     }
     while (clockLeft_ && !isBroadcast(kRecipients - clockLeft_)) --clockLeft_;
-    // Earliest first, so redraws and clears of one recipient keep their order.
-    Action* next = nullptr;
-    for (auto& a : actions_)
-        if (a.used && (int32_t)(now - a.due) >= 0 && (!next || (int32_t)(a.due - next->due) < 0)) next = &a;
-    // The clock before the repeats, unless they have waited long already.
-    if (clockLeft_ && (!next || now - next->due < kClockFirstMs)) {
-        clockTick(kRecipients - clockLeft_--, now);
+    // Then the clock, before the repeats. Once those have waited long, the two
+    // take turns: a channel too busy for both would leave one of them waiting
+    // for good (repeats first, some goggles' clocks stood still).
+    bool busy = next && repeats(*next) && now - next->due >= kClockFirstMs;
+    if (clockLeft_ && (!next || (repeats(*next) && (!busy || clockTurn_)))) {
+        clockTurn_ = false;
+        clockTick(kRecipients - clockLeft_--, now, busy);
         return true;
     }
     if (!next) return false;
+    if (repeats(*next)) clockTurn_ = true;
     now_ = next->due;   // refreshes scheduled from here count from when it was due
     runAction(now, *next);
     now_ = now;
     return true;
 }
 
-void Engine::clockTick(int r, uint32_t now) {
+void Engine::drawClock(int r, uint32_t now) {
     char msg[12];
     clockText(now - clockBase_, msg, sizeof msg);
     clearRow(r, opt_.raceClock.row);   // "100:00" centres one column left
     setText(r, opt_.raceClock, msg);
+}
+
+void Engine::clockTick(int r, uint32_t now, bool busy) {
+    drawClock(r, now);
     // The whole screen for a few seconds after a change (the settle window:
     // repairs a lost write within a second) and every kFullFrameMs; otherwise
     // just the clock row.
-    bool full = !lightClock_ || settleLeft_[r] > 0 ||
-                (int32_t)(now - lastFull_[r]) >= (int32_t)kFullFrameMs;
+    int32_t since = (int32_t)(now - lastFull_[r]);
+    bool full = !lightClock_ || settleLeft_[r] > 0 || since >= (int32_t)kFullFrameMs;
+    // Repeats are waiting, and these goggles had a whole screen just now (a
+    // repeat is one, too): the row, which takes a third of the time, so that
+    // the clock gets round to everybody. The whole screen is owed.
+    if (full && busy && paced_ && lightClock_ && since < (int32_t)kBusyFullMs) {
+        full = false;
+        if (fullOwed_[r] < kMaxOwed) ++fullOwed_[r];
+    }
     if (!full) flushClock(r);
     else flush(r, false, true);
 }
@@ -349,7 +394,7 @@ void Engine::posMessage(int laps, int position, char* buf, size_t cap) const {
 }
 
 void Engine::onRaceStage(uint32_t now, const char* eventName, uint32_t countdownSec) {
-    now_ = now;
+    setNow(now);
     ++stageToken_;
     // Fresh race: drop pending clears and every per-pilot cache.
     for (auto& a : actions_) a.used = false;
@@ -381,13 +426,16 @@ void Engine::onRaceStage(uint32_t now, const char* eventName, uint32_t countdown
 }
 
 void Engine::onRaceStart(uint32_t now, uint32_t elapsedMs, uint32_t countdownSec, bool resumed) {
-    now_ = now;
+    setNow(now);
     ++stageToken_;
     clockDownSec_ = countdownSec;
     clockLeft_ = 0;
     if (opt_.showRaceClock) {
         clockRunning_ = true;
         clockBase_ = now - elapsedMs;
+        clockSec_ = elapsedMs / 1000;
+        clockOwed_ = 0;
+        memset(fullOwed_, 0, sizeof fullOwed_);
     }
     // A pending "GO!" clear from an earlier start must not cut this one short.
     for (auto& a : actions_)
@@ -431,7 +479,7 @@ void Engine::drawLap(int slot, bool clearFirst) {
 }
 
 void Engine::onLap(uint32_t now, int slot, const LapInfo& lap) {
-    now_ = now;
+    setNow(now);
     if (slot < 0 || slot >= kPilots || !rcpt_[slot].enabled || finished_[slot]) return;
     if (lap.holeshot || lap.laps <= 0) {   // RotorHazard: holeshot is lap 0, position only
         onPosition(now, slot, 0, lap.position);
@@ -450,7 +498,7 @@ void Engine::onLap(uint32_t now, int slot, const LapInfo& lap) {
 }
 
 void Engine::onPosition(uint32_t now, int slot, int laps, int position) {
-    now_ = now;
+    setNow(now);
     if (slot < 0 || slot >= kPilots || !rcpt_[slot].enabled || finished_[slot]) return;
     char msg[kTextMax + 1];
     posMessage(laps, position, msg, sizeof msg);
@@ -462,7 +510,7 @@ void Engine::onPosition(uint32_t now, int slot, int laps, int position) {
 }
 
 void Engine::onLapEdit(uint32_t now, int slot, int laps, int position, uint32_t bestMs, bool finished) {
-    now_ = now;
+    setNow(now);
     if (slot < 0 || slot >= kPilots || !rcpt_[slot].enabled) return;
     lap_[slot].token++;   // pending redraws / clears of the old last lap
     lap_[slot].info.bestMs = bestMs;
@@ -491,7 +539,7 @@ void Engine::onLapEdit(uint32_t now, int slot, int laps, int position, uint32_t 
 }
 
 void Engine::onPilotDone(uint32_t now, int slot, int position, uint32_t totalMs) {
-    now_ = now;
+    setNow(now);
     if (slot < 0 || slot >= kPilots || !rcpt_[slot].enabled) return;
     finished_[slot] = true;
     clearRow(slot, opt_.currentLap.row);
@@ -514,7 +562,7 @@ void Engine::onPilotDone(uint32_t now, int slot, int position, uint32_t totalMs)
 }
 
 void Engine::onRaceStop(uint32_t now, int32_t finalMs) {
-    now_ = now;
+    setNow(now);
     ++stageToken_;   // stopped during the 3-2-1: no more digits
     bool hadClock = clockRunning_;
     char final[12] = "";
@@ -534,7 +582,7 @@ void Engine::onRaceStop(uint32_t now, int32_t finalMs) {
 }
 
 void Engine::onLapsClear(uint32_t now) {
-    now_ = now;
+    setNow(now);
     ++stageToken_;
     for (auto& a : actions_) a.used = false;
     memset(refreshLeft_, 0, sizeof refreshLeft_);
@@ -549,7 +597,7 @@ void Engine::onLapsClear(uint32_t now) {
 }
 
 void Engine::onAnnounce(uint32_t now, const char* text) {
-    now_ = now;
+    setNow(now);
     char msg[kTextMax + 1];
     sanitize(text, msg, sizeof msg, true);
     if (!msg[0]) return;
@@ -562,7 +610,7 @@ void Engine::onAnnounce(uint32_t now, const char* text) {
 }
 
 void Engine::test(uint32_t now, int idx) {
-    now_ = now;
+    setNow(now);
     for (int r = 0; r < kRecipients; ++r) {
         if (!rcpt_[r].enabled || (idx >= 0 && r != idx)) continue;
         Pos a = {5, -1}, b = {7, -1};
