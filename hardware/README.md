@@ -5,7 +5,7 @@ FPV C5 Lap Timer 本体（XIAO ESP32C5 / ESP32S3 Sense / ESP32C3 の 3 枚構成
 
 - 基板の詳細：[carrier/README.md](carrier/README.md)
 - ケースの詳細：[case/README.md](case/README.md)
-- 基板を使わず、線でつないで作る場合のケース：[case_patch/README.md](case_patch/README.md)（パッチアンテナも収納）
+- 基板を使わず、線でつないで作る場合のケース：[case_patch/README.md](case_patch/README.md)（パッチアンテナも収納。使用時のイメージあり）
 
 ## 完成イメージ（ケース）
 

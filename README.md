@@ -28,6 +28,16 @@
 | <a href="https://youtu.be/xqHjiv-NJxo"><img src="https://img.youtube.com/vi/xqHjiv-NJxo/hqdefault.jpg" width="260" alt="netpack の紹介"></a> | <a href="https://youtu.be/gVAyy5HO1og"><img src="https://img.youtube.com/vi/gVAyy5HO1og/hqdefault.jpg" width="260" alt="netpack の作り方"></a> |
 | Wi-Fiをもっと遠くまで｜FPV C5 Lap Timer × netpack 紹介 | netpack（ELRS-NETpack）の作り方｜配線から設定まで |
 
+## 使用時のイメージ
+
+モバイルバッテリーの上に載せて使います（3D モデルで作ったイメージ画像です）。
+
+| アンテナ側から | USB 側から |
+|:---:|:---:|
+| <img src="hardware/case_patch/images/in_use_front.png" width="400" alt="使用時のイメージ（アンテナ側から）"> | <img src="hardware/case_patch/images/in_use_usb.png" width="400" alt="使用時のイメージ（USB 側から）"> |
+
+ケースの作り方は [基板なしケース](hardware/case_patch/README.md) を見てください（3D プリント用。試し刷り前です）。
+
 ## 最大 8 機を同時に計測
 
 - **受信機 1 台で、最大 8 機のドローンを同時に計測**できます（8 チャンネル。各機の VTX の電波を周波数で見分けます）。
