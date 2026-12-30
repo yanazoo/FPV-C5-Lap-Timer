@@ -28,6 +28,16 @@
 | <a href="https://youtu.be/xqHjiv-NJxo"><img src="https://img.youtube.com/vi/xqHjiv-NJxo/hqdefault.jpg" width="260" alt="netpack の紹介"></a> | <a href="https://youtu.be/gVAyy5HO1og"><img src="https://img.youtube.com/vi/gVAyy5HO1og/hqdefault.jpg" width="260" alt="netpack の作り方"></a> |
 | Wi-Fiをもっと遠くまで｜FPV C5 Lap Timer × netpack 紹介 | netpack（ELRS-NETpack）の作り方｜配線から設定まで |
 
+## 使用時のイメージ
+
+モバイルバッテリーの上に載せて使います（3D モデルで作ったイメージ画像です）。
+
+| アンテナ側から | USB 側から |
+|:---:|:---:|
+| <img src="hardware/case_patch/images/in_use_front.png" width="400" alt="使用時のイメージ（アンテナ側から）"> | <img src="hardware/case_patch/images/in_use_usb.png" width="400" alt="使用時のイメージ（USB 側から）"> |
+
+ケースの作り方は [基板なしケース](hardware/case_patch/README.md) を見てください（3D プリント用。試し刷り前です）。
+
 ## 最大 8 機を同時に計測
 
 - **受信機 1 台で、最大 8 機のドローンを同時に計測**できます（8 チャンネル。各機の VTX の電波を周波数で見分けます）。
@@ -117,6 +127,7 @@ PC の Chrome / Edge で [Web 書き込みページ](https://yanazoo.github.io/F
 | 🔰 [はじめてガイド](docs/manual/beginner.md) | 初めての人向け。1 レース計るまでの手順、当日のチェックリスト、よくある「あれ？」、言葉の説明 |
 | [作り方](docs/BUILD.md) | 部品・配線と端子・書き込み・初期設定・キャリブレーション |
 | [基板の発注とケース](hardware/README.md) | キャリア基板の発注手順（JLCPCB）・部品・ケースの完成イメージと印刷 |
+| [基板なしケース](hardware/case_patch/README.md) | 基板を使わず配線した人向け。パッチアンテナも収納できるケース |
 | [使い方マニュアル](docs/manual/README.md) | レース・大会・パイロット・OSD・WiFi・ブザーと LED・マイク・SD・更新・困ったとき（機能ごと） |
 | [ELRS ブリッジの UART 直結](docs/ELRS_UART_SETUP.md) | ゴーグル OSD 用ブリッジの配線と設定 |
 | [リリースノート](docs/releases/) | 版ごとの変更点 |
