@@ -117,6 +117,7 @@ PC の Chrome / Edge で [Web 書き込みページ](https://yanazoo.github.io/F
 | 🔰 [はじめてガイド](docs/manual/beginner.md) | 初めての人向け。1 レース計るまでの手順、当日のチェックリスト、よくある「あれ？」、言葉の説明 |
 | [作り方](docs/BUILD.md) | 部品・配線と端子・書き込み・初期設定・キャリブレーション |
 | [基板の発注とケース](hardware/README.md) | キャリア基板の発注手順（JLCPCB）・部品・ケースの完成イメージと印刷 |
+| [基板なしケース](hardware/case_patch/README.md) | 基板を使わず配線した人向け。パッチアンテナも収納できるケース |
 | [使い方マニュアル](docs/manual/README.md) | レース・大会・パイロット・OSD・WiFi・ブザーと LED・マイク・SD・更新・困ったとき（機能ごと） |
 | [ELRS ブリッジの UART 直結](docs/ELRS_UART_SETUP.md) | ゴーグル OSD 用ブリッジの配線と設定 |
 | [リリースノート](docs/releases/) | 版ごとの変更点 |
